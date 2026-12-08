@@ -1,0 +1,275 @@
+"""Named Pipe IPC server & client giao tiếp giữa Windows Service và Tray UI."""
+
+from __future__ import annotations
+
+import json
+import logging
+import threading
+from collections import deque
+from typing import Any, Callable
+
+import ntsecuritycon
+import pywintypes
+import win32api
+import win32file
+import win32pipe
+import win32security
+import winerror
+
+from .config import PIPE_NAME
+
+logger = logging.getLogger(__name__)
+
+_BUF_SIZE = 65536
+
+
+def _build_pipe_security_attributes() -> win32security.SECURITY_ATTRIBUTES:
+    """Giữ DACL mặc định của tiến trình (SYSTEM/Admin/owner) và cấp đọc/ghi pipe cho Authenticated Users."""
+    token = win32security.OpenProcessToken(
+        win32api.GetCurrentProcess(), win32security.TOKEN_QUERY
+    )
+    try:
+        dacl = win32security.GetTokenInformation(token, win32security.TokenDefaultDacl)
+    finally:
+        win32api.CloseHandle(token)
+
+    au_sid = win32security.CreateWellKnownSid(win32security.WinAuthenticatedUserSid)
+    dacl.AddAccessAllowedAce(
+        win32security.ACL_REVISION,
+        ntsecuritycon.FILE_GENERIC_READ | ntsecuritycon.FILE_GENERIC_WRITE,
+        au_sid,
+    )
+    sd = win32security.SECURITY_DESCRIPTOR()
+    sd.SetSecurityDescriptorDacl(1, dacl, 0)
+    sa = win32security.SECURITY_ATTRIBUTES()
+    sa.SECURITY_DESCRIPTOR = sd
+    sa.bInheritHandle = False
+    return sa
+
+
+def _read_line_from_handle(handle: int) -> bytes | None:
+    chunks: list[bytes] = []
+    while True:
+        try:
+            hr, data = win32file.ReadFile(handle, 4096)
+        except pywintypes.error as exc:
+            if exc.winerror in (
+                winerror.ERROR_BROKEN_PIPE,
+                winerror.ERROR_NO_DATA,
+                winerror.ERROR_PIPE_NOT_CONNECTED,
+            ):
+                return b"".join(chunks) if chunks else None
+            raise
+        if not data:
+            return b"".join(chunks) if chunks else None
+        chunks.append(data)
+        if b"\n" in data:
+            return b"".join(chunks)
+
+
+def send_pipe_request(
+    payload: dict[str, Any],
+    pipe_name: str = PIPE_NAME,
+    timeout_ms: int = 3000,
+) -> dict[str, Any]:
+    """Gửi 1 thông điệp JSON qua Named Pipe và nhận 1 dòng JSON phản hồi."""
+    handle = None
+    while handle is None:
+        try:
+            handle = win32file.CreateFile(
+                pipe_name,
+                win32file.GENERIC_READ | win32file.GENERIC_WRITE,
+                0,
+                None,
+                win32file.OPEN_EXISTING,
+                0,
+                None,
+            )
+        except pywintypes.error as exc:
+            if exc.winerror == winerror.ERROR_PIPE_BUSY:
+                win32pipe.WaitNamedPipe(pipe_name, timeout_ms)
+            else:
+                raise
+
+    try:
+        raw = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
+        win32file.WriteFile(handle, raw)
+        resp_bytes = _read_line_from_handle(handle)
+        if not resp_bytes:
+            raise EOFError("Service đóng Named Pipe trước khi trả lời")
+        line = resp_bytes.split(b"\n", 1)[0].decode("utf-8")
+        return json.loads(line)
+    finally:
+        win32api.CloseHandle(handle)
+
+
+class IpcServer:
+    """Server Named Pipe nhận lệnh từ Tray và đẩy thông báo ngược lại."""
+
+    def __init__(
+        self,
+        pipe_name: str = PIPE_NAME,
+        on_tray_alive: Callable[[], None] | None = None,
+        status_provider: Callable[[], dict[str, Any]] | None = None,
+        request_handler: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    ) -> None:
+        self.pipe_name = pipe_name
+        self._on_tray_alive = on_tray_alive
+        self._status_provider = status_provider
+        self._request_handler = request_handler
+        self._stop_event = threading.Event()
+        self._ready_event = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._notif_lock = threading.Lock()
+        self._notifications: deque[dict[str, Any]] = deque(maxlen=100)
+
+    def push_notification(self, notification: dict[str, Any]) -> None:
+        with self._notif_lock:
+            self._notifications.append(notification)
+
+    def _drain_notifications(self) -> list[dict[str, Any]]:
+        with self._notif_lock:
+            items = list(self._notifications)
+            self._notifications.clear()
+            return items
+
+    def start(self, wait_ready_timeout: float = 2.0) -> None:
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._stop_event.clear()
+        self._ready_event.clear()
+        self._thread = threading.Thread(
+            target=self._accept_loop, name="OGK-IPC-Server", daemon=True
+        )
+        self._thread.start()
+        self._ready_event.wait(timeout=wait_ready_timeout)
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        try:
+            # Mở kết nối giả để đánh thức ConnectNamedPipe đang block.
+            handle = win32file.CreateFile(
+                self.pipe_name,
+                win32file.GENERIC_READ | win32file.GENERIC_WRITE,
+                0,
+                None,
+                win32file.OPEN_EXISTING,
+                0,
+                None,
+            )
+            win32api.CloseHandle(handle)
+        except pywintypes.error:
+            pass
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
+
+    def _create_pipe_instance(self) -> int:
+        sa = _build_pipe_security_attributes()
+        return win32pipe.CreateNamedPipe(
+            self.pipe_name,
+            win32pipe.PIPE_ACCESS_DUPLEX,
+            win32pipe.PIPE_TYPE_BYTE | win32pipe.PIPE_READMODE_BYTE | win32pipe.PIPE_WAIT,
+            win32pipe.PIPE_UNLIMITED_INSTANCES,
+            _BUF_SIZE,
+            _BUF_SIZE,
+            0,
+            sa,
+        )
+
+    def _accept_loop(self) -> None:
+        sa_ready = False
+        while not self._stop_event.is_set():
+            try:
+                pipe = self._create_pipe_instance()
+                if not sa_ready:
+                    self._ready_event.set()
+                    sa_ready = True
+            except Exception:
+                logger.exception("Không thể tạo Named Pipe %s", self.pipe_name)
+                self._ready_event.set()
+                break
+
+            try:
+                win32pipe.ConnectNamedPipe(pipe, None)
+            except pywintypes.error as exc:
+                if exc.winerror != winerror.ERROR_PIPE_CONNECTED:
+                    win32api.CloseHandle(pipe)
+                    continue
+
+            if self._stop_event.is_set():
+                try:
+                    win32pipe.DisconnectNamedPipe(pipe)
+                except pywintypes.error:
+                    pass
+                win32api.CloseHandle(pipe)
+                break
+
+            t = threading.Thread(
+                target=self._handle_client,
+                args=(pipe,),
+                name="OGK-IPC-Client",
+                daemon=True,
+            )
+            t.start()
+
+    def _handle_client(self, pipe: int) -> None:
+        try:
+            buffer = b""
+            while not self._stop_event.is_set():
+                raw = _read_line_from_handle(pipe)
+                if raw is None:
+                    break
+                buffer += raw
+                while b"\n" in buffer:
+                    line_bytes, buffer = buffer.split(b"\n", 1)
+                    line = line_bytes.decode("utf-8").strip()
+                    if not line:
+                        continue
+                    resp = self._handle_message(line)
+                    out = (json.dumps(resp, ensure_ascii=False) + "\n").encode("utf-8")
+                    win32file.WriteFile(pipe, out)
+        except pywintypes.error as exc:
+            if exc.winerror not in (
+                winerror.ERROR_BROKEN_PIPE,
+                winerror.ERROR_NO_DATA,
+                winerror.ERROR_PIPE_NOT_CONNECTED,
+            ):
+                logger.warning("Lỗi Named Pipe client: %s", exc)
+        except Exception:
+            logger.exception("Lỗi xử lý thông điệp IPC")
+        finally:
+            try:
+                win32pipe.DisconnectNamedPipe(pipe)
+            except pywintypes.error:
+                pass
+            win32api.CloseHandle(pipe)
+
+    def _handle_message(self, raw_line: str) -> dict[str, Any]:
+        try:
+            msg = json.loads(raw_line)
+        except ValueError:
+            return {"ok": False, "error": "invalid_json"}
+
+        if not isinstance(msg, dict):
+            return {"ok": False, "error": "invalid_payload"}
+
+        op = msg.get("op")
+        if op == "tray_alive":
+            if self._on_tray_alive is not None:
+                self._on_tray_alive()
+            return {
+                "ok": True,
+                "op": "tray_alive",
+                "notifications": self._drain_notifications(),
+            }
+
+        if op == "get_status":
+            status = self._status_provider() if self._status_provider else {}
+            return {"ok": True, "op": "get_status", **status}
+
+        if op == "submit_request":
+            if self._request_handler is None:
+                return {"ok": False, "error": "request_handler_unavailable"}
+            return self._request_handler(msg)
+
+        return {"ok": False, "error": f"unknown_op:{op}"}

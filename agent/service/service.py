@@ -1,0 +1,329 @@
+"""Windows Service (win32serviceutil) và chế độ console cho OpenGuard Kids Agent."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import logging
+import platform
+import signal
+import socket
+import sys
+import threading
+import time
+import uuid
+import winreg
+from pathlib import Path
+from typing import Any
+
+import servicemanager
+import win32event
+import win32service
+import win32serviceutil
+
+from .api_client import (
+    ApiClient,
+    ApiClientError,
+    DeviceRevokedError,
+    PolicyIntegrityError,
+)
+from .config import AgentConfig, load_config
+from .ipc_server import IpcServer
+from .storage import AgentStorage
+
+logger = logging.getLogger(__name__)
+
+
+def get_device_fingerprint() -> str:
+    """Tạo SHA-256 fingerprint ổn định từ MachineGuid và thông tin phần cứng."""
+    machine_guid = ""
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography"
+        ) as key:
+            machine_guid, _ = winreg.QueryValueEx(key, "MachineGuid")
+    except OSError:
+        machine_guid = ""
+    raw = f"{machine_guid}|{uuid.getnode()}|{platform.machine()}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def get_os_version() -> str:
+    return f"{platform.system()} {platform.release()} ({platform.version()})"
+
+
+class AgentRunner:
+    """Vòng lặp điều phối lõi cho cả Windows Service và chế độ console."""
+
+    def __init__(
+        self,
+        config: AgentConfig,
+        storage: AgentStorage | None = None,
+        api_client: ApiClient | None = None,
+        apply_acl: bool = False,
+        require_tray: bool = True,
+        tray_timeout_sec: float | None = None,
+        tick_interval_sec: float = 1.0,
+    ) -> None:
+        self.config = config
+        self._owns_storage = storage is None
+        self.storage = storage or AgentStorage(config.db_path, apply_acl=apply_acl)
+        self._owns_client = api_client is None
+        self.api_client = api_client or ApiClient(
+            config, self.storage, on_revoked=self._on_device_revoked
+        )
+        self.require_tray = require_tray
+        self.tray_timeout_sec = (
+            float(tray_timeout_sec)
+            if tray_timeout_sec is not None
+            else float(config.tray_alive_timeout_sec)
+        )
+        self.tick_interval_sec = tick_interval_sec
+
+        self._stop_event = threading.Event()
+        self._lock = threading.Lock()
+        self._started_at: float | None = None
+        self._last_tray_alive: float | None = None
+        self._last_heartbeat_at: float = 0.0
+        self.stop_reason: str = ""
+        self.agent_state: str = "starting"
+
+        self.ipc_server = IpcServer(
+            pipe_name=config.pipe_name,
+            on_tray_alive=self.mark_tray_alive,
+            status_provider=self.get_status,
+            request_handler=self._handle_tray_request,
+        )
+
+    def _on_device_revoked(self) -> None:
+        self.agent_state = "revoked"
+        self.ipc_server.push_notification(
+            {
+                "op": "request_resolved",
+                "status": "revoked",
+                "parent_reply": "Thiết bị đã bị gỡ khỏi tài khoản phụ huynh, cần ghép lại.",
+            }
+        )
+
+    def mark_tray_alive(self) -> None:
+        with self._lock:
+            self._last_tray_alive = time.monotonic()
+
+    def is_tray_timed_out(self, now: float | None = None) -> bool:
+        if not self.require_tray:
+            return False
+        current = time.monotonic() if now is None else now
+        with self._lock:
+            ref = (
+                self._last_tray_alive
+                if self._last_tray_alive is not None
+                else self._started_at
+            )
+        if ref is None:
+            return False
+        return (current - ref) > self.tray_timeout_sec
+
+    def get_status(self) -> dict[str, Any]:
+        state = self.storage.get_device_state()
+        policy = self.storage.get_policy()
+        return {
+            "enrolled": state is not None and not state["revoked"],
+            "revoked": bool(state and state["revoked"]),
+            "agent_state": self.agent_state,
+            "policy_version": policy["policy_version"] if policy else 0,
+            "offline_mode": self.storage.is_offline_expired() if state else False,
+            "remaining_sec": None,
+            "locked": False,
+            "child_report_url": "",
+        }
+
+    def _handle_tray_request(self, msg: dict[str, Any]) -> dict[str, Any]:
+        try:
+            res = self.api_client.submit_request(
+                req_type=str(msg.get("type", "")),
+                subject=str(msg.get("subject", "")),
+                message=str(msg.get("message", "")),
+            )
+            return {"ok": True, **res}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def sync_once(self) -> None:
+        state = self.storage.get_device_state()
+        if state is None:
+            self.agent_state = "unpaired"
+            return
+        if state["revoked"]:
+            self.agent_state = "revoked"
+            return
+
+        self.agent_state = "active"
+        cached = self.storage.get_policy()
+        local_version = cached["policy_version"] if cached else 0
+        today = time.strftime("%Y-%m-%d")
+        quota_used = self.storage.get_quota_used(today)
+
+        try:
+            hb = self.api_client.heartbeat(
+                policy_version=local_version,
+                quota_used_sec=quota_used,
+                agent_state=self.agent_state,
+            )
+            latest_version = int(hb.get("latest_policy_version", local_version))
+            if latest_version > local_version:
+                self.api_client.fetch_policy()
+
+            while self.api_client.send_events() is not None:
+                pass
+        except DeviceRevokedError:
+            self.agent_state = "revoked"
+            logger.warning("Thiết bị đã bị thu hồi; ngừng đồng bộ và áp luật.")
+        except PolicyIntegrityError as exc:
+            logger.error("Từ chối chính sách không toàn vẹn: %s", exc)
+        except ApiClientError as exc:
+            logger.warning("Không đồng bộ được với server (tiếp tục offline): %s", exc)
+
+    def start(self) -> None:
+        self._stop_event.clear()
+        self._started_at = time.monotonic()
+        self._last_heartbeat_at = 0.0
+        self.stop_reason = ""
+        self.ipc_server.start()
+        logger.info("OpenGuard Kids Agent đã khởi động (pipe=%s)", self.config.pipe_name)
+
+    def step(self) -> bool:
+        """Thực hiện 1 chu kỳ kiểm tra. Trả về False nếu agent phải dừng."""
+        if self._stop_event.is_set():
+            return False
+
+        now = time.monotonic()
+        if self.is_tray_timed_out(now):
+            self.stop_reason = "tray_timeout"
+            logger.error(
+                "Không nhận được tín hiệu tray_alive trong %.1fs — tự dừng service (NT1/F5).",
+                self.tray_timeout_sec,
+            )
+            self.stop()
+            return False
+
+        if (now - self._last_heartbeat_at) >= self.config.heartbeat_interval_sec:
+            self._last_heartbeat_at = now
+            self.sync_once()
+
+        return not self._stop_event.is_set()
+
+    def run_forever(self) -> str:
+        self.start()
+        try:
+            while self.step():
+                self._stop_event.wait(self.tick_interval_sec)
+        finally:
+            self.close()
+        return self.stop_reason or "stopped"
+
+    def stop(self) -> None:
+        self._stop_event.set()
+
+    def close(self) -> None:
+        self.ipc_server.stop()
+        if self._owns_client:
+            self.api_client.close()
+        if self._owns_storage:
+            self.storage.close()
+
+
+class OpenGuardKidsService(win32serviceutil.ServiceFramework):
+    """Windows Service chính thức chạy dưới LocalSystem."""
+
+    _svc_name_ = "OpenGuardKidsAgent"
+    _svc_display_name_ = "OpenGuard Kids Agent"
+    _svc_description_ = (
+        "Dịch vụ bảo vệ và quản lý thời gian sử dụng máy tính của trẻ em."
+    )
+
+    def __init__(self, args: list[str]) -> None:
+        super().__init__(args)
+        self.hWaitStop = win32event.CreateEvent(None, 0, 0, None)
+        self._runner: AgentRunner | None = None
+
+    def SvcStop(self) -> None:
+        self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING)
+        if self._runner is not None:
+            self._runner.stop()
+        win32event.SetEvent(self.hWaitStop)
+
+    def SvcDoRun(self) -> None:
+        servicemanager.LogMsg(
+            servicemanager.EVENTLOG_INFORMATION_TYPE,
+            servicemanager.PYS_SERVICE_STARTED,
+            (self._svc_name_, ""),
+        )
+        cfg = load_config()
+        self._runner = AgentRunner(cfg, apply_acl=True, require_tray=True)
+        try:
+            self._runner.run_forever()
+        except Exception as exc:
+            servicemanager.LogErrorMsg(f"OpenGuardKidsAgent lỗi: {exc}")
+        finally:
+            self.ReportServiceStatus(win32service.SERVICE_STOPPED)
+
+
+def _run_console(data_dir: Path | None) -> int:
+    cfg = load_config(data_dir=data_dir)
+    runner = AgentRunner(cfg, apply_acl=False, require_tray=True)
+
+    def _sig_handler(_signum: int, _frame: Any) -> None:
+        runner.stop()
+
+    signal.signal(signal.SIGINT, _sig_handler)
+    signal.signal(signal.SIGTERM, _sig_handler)
+    reason = runner.run_forever()
+    logger.info("Agent đã dừng (%s)", reason)
+    return 1 if reason == "tray_timeout" else 0
+
+
+def _run_enroll(code: str, data_dir: Path | None) -> int:
+    cfg = load_config(data_dir=data_dir)
+    with AgentStorage(cfg.db_path) as store, ApiClient(cfg, store) as client:
+        res = client.enroll(
+            enroll_code=code,
+            device_fingerprint=get_device_fingerprint(),
+            device_name=socket.gethostname(),
+            os_version=get_os_version(),
+        )
+        logger.info(
+            "Ghép đôi thành công: device_id=%s, child=%s",
+            res["device_id"],
+            res["child_name"],
+        )
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    args_list = list(sys.argv[1:] if argv is None else argv)
+    if args_list and args_list[0] in ("--console", "--enroll"):
+        logging.basicConfig(
+            level=logging.INFO,
+            format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        )
+        parser = argparse.ArgumentParser(description="OpenGuard Kids Service CLI")
+        parser.add_argument("--console", action="store_true", help="Chạy ở chế độ console")
+        parser.add_argument("--enroll", metavar="CODE", help="Ghép đôi bằng mã 8 ký tự")
+        parser.add_argument("--data-dir", type=Path, default=None, help="Thư mục dữ liệu")
+        parsed = parser.parse_args(args_list)
+        if parsed.enroll:
+            return _run_enroll(parsed.enroll, parsed.data_dir)
+        return _run_console(parsed.data_dir)
+
+    if len(args_list) == 0:
+        servicemanager.Initialize()
+        servicemanager.PrepareToHostSingle(OpenGuardKidsService)
+        servicemanager.StartServiceCtrlDispatcher()
+        return 0
+
+    win32serviceutil.HandleCommandLine(OpenGuardKidsService)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
