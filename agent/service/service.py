@@ -27,9 +27,12 @@ from .api_client import (
     DeviceRevokedError,
     PolicyIntegrityError,
 )
+from .app_blocker import AppBlocker
 from .config import AgentConfig, load_config
 from .ipc_server import IpcServer
+from .lock_manager import LockManager
 from .storage import AgentStorage
+from .time_tracker import TimeStatus, TimeTracker
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +67,10 @@ class AgentRunner:
         require_tray: bool = True,
         tray_timeout_sec: float | None = None,
         tick_interval_sec: float = 1.0,
+        app_scan_interval_sec: float = 2.0,
+        time_tracker: TimeTracker | None = None,
+        lock_manager: LockManager | None = None,
+        app_blocker: AppBlocker | None = None,
     ) -> None:
         self.config = config
         self._owns_storage = storage is None
@@ -79,24 +86,39 @@ class AgentRunner:
             else float(config.tray_alive_timeout_sec)
         )
         self.tick_interval_sec = tick_interval_sec
+        self.app_scan_interval_sec = app_scan_interval_sec
 
         self._stop_event = threading.Event()
         self._lock = threading.Lock()
         self._started_at: float | None = None
         self._last_tray_alive: float | None = None
         self._last_heartbeat_at: float = 0.0
+        self._last_app_scan_at: float = 0.0
+        self._last_time_status: TimeStatus | None = None
         self.stop_reason: str = ""
         self.agent_state: str = "starting"
 
+        self.time_tracker = time_tracker or TimeTracker(self.storage)
         self.ipc_server = IpcServer(
             pipe_name=config.pipe_name,
             on_tray_alive=self.mark_tray_alive,
+            on_tray_idle=self.time_tracker.update_tray_idle,
             status_provider=self.get_status,
             request_handler=self._handle_tray_request,
         )
+        self.lock_manager = lock_manager or LockManager(
+            self.storage, self.ipc_server.push_notification
+        )
+        self.app_blocker = app_blocker or AppBlocker(
+            self.storage, self.ipc_server.push_notification
+        )
+
+    def set_session_locked(self, locked: bool) -> None:
+        self.time_tracker.set_scm_session_locked(locked)
 
     def _on_device_revoked(self) -> None:
         self.agent_state = "revoked"
+        self.lock_manager.reset()
         self.ipc_server.push_notification(
             {
                 "op": "request_resolved",
@@ -125,15 +147,24 @@ class AgentRunner:
 
     def get_status(self) -> dict[str, Any]:
         state = self.storage.get_device_state()
-        policy = self.storage.get_policy()
+        policy_entry = self.storage.get_policy()
+        remaining_sec: int | None = None
+        if self._last_time_status is not None:
+            remaining_sec = self._last_time_status.remaining_sec
+        elif state is not None and not state["revoked"] and policy_entry is not None:
+            remaining_sec = self.time_tracker.peek_status(
+                policy_entry["policy"]
+            ).remaining_sec
         return {
             "enrolled": state is not None and not state["revoked"],
             "revoked": bool(state and state["revoked"]),
             "agent_state": self.agent_state,
-            "policy_version": policy["policy_version"] if policy else 0,
+            "policy_version": policy_entry["policy_version"] if policy_entry else 0,
             "offline_mode": self.storage.is_offline_expired() if state else False,
-            "remaining_sec": None,
-            "locked": False,
+            "remaining_sec": remaining_sec,
+            "locked": self.lock_manager.is_locked,
+            "in_grace_period": self.lock_manager.in_grace_period,
+            "clock_tamper_detected": self.time_tracker.clock_tamper_detected,
             "child_report_url": "",
         }
 
@@ -160,7 +191,7 @@ class AgentRunner:
         self.agent_state = "active"
         cached = self.storage.get_policy()
         local_version = cached["policy_version"] if cached else 0
-        today = time.strftime("%Y-%m-%d")
+        today = self.time_tracker.current_logical_date()
         quota_used = self.storage.get_quota_used(today)
 
         try:
@@ -168,7 +199,12 @@ class AgentRunner:
                 policy_version=local_version,
                 quota_used_sec=quota_used,
                 agent_state=self.agent_state,
+                clock_tamper_detected=self.time_tracker.clock_tamper_detected,
             )
+            self.time_tracker.mark_tamper_reported()
+            if hb.get("server_time"):
+                self.time_tracker.sync_server_time(str(hb["server_time"]))
+
             latest_version = int(hb.get("latest_policy_version", local_version))
             if latest_version > local_version:
                 self.api_client.fetch_policy()
@@ -177,16 +213,54 @@ class AgentRunner:
                 pass
         except DeviceRevokedError:
             self.agent_state = "revoked"
+            self.lock_manager.reset()
             logger.warning("Thiết bị đã bị thu hồi; ngừng đồng bộ và áp luật.")
         except PolicyIntegrityError as exc:
             logger.error("Từ chối chính sách không toàn vẹn: %s", exc)
         except ApiClientError as exc:
             logger.warning("Không đồng bộ được với server (tiếp tục offline): %s", exc)
 
+    def enforce_once(self, now: float | None = None) -> None:
+        """Áp dụng quota, lịch 7x48, cảnh báo/khóa và chặn ứng dụng cho chu kỳ hiện tại."""
+        current = time.monotonic() if now is None else now
+        state = self.storage.get_device_state()
+        if state is None:
+            self.agent_state = "unpaired"
+            self.lock_manager.reset()
+            self._last_time_status = None
+            return
+        if state["revoked"]:
+            self.agent_state = "revoked"
+            self.lock_manager.reset()
+            self._last_time_status = None
+            return
+        if self.storage.is_offline_expired():
+            self.agent_state = "offline_expired"
+            self.lock_manager.reset()
+            return
+
+        policy_entry = self.storage.get_policy()
+        if policy_entry is None:
+            return
+
+        self.agent_state = "active"
+        policy = policy_entry["policy"]
+        status = self.time_tracker.tick(policy)
+        self._last_time_status = status
+        self.lock_manager.evaluate(
+            status, policy, state["device_id"], state["child_id"]
+        )
+        if (current - self._last_app_scan_at) >= self.app_scan_interval_sec:
+            self._last_app_scan_at = current
+            self.app_blocker.scan_and_enforce(
+                policy, state["device_id"], state["child_id"]
+            )
+
     def start(self) -> None:
         self._stop_event.clear()
         self._started_at = time.monotonic()
         self._last_heartbeat_at = 0.0
+        self._last_app_scan_at = 0.0
         self.stop_reason = ""
         self.ipc_server.start()
         logger.info("OpenGuard Kids Agent đã khởi động (pipe=%s)", self.config.pipe_name)
@@ -210,6 +284,7 @@ class AgentRunner:
             self._last_heartbeat_at = now
             self.sync_once()
 
+        self.enforce_once(now)
         return not self._stop_event.is_set()
 
     def run_forever(self) -> str:
@@ -245,6 +320,19 @@ class OpenGuardKidsService(win32serviceutil.ServiceFramework):
         super().__init__(args)
         self.hWaitStop = win32event.CreateEvent(None, 0, 0, None)
         self._runner: AgentRunner | None = None
+
+    def GetAcceptedControls(self) -> int:
+        return (
+            super().GetAcceptedControls() | win32service.SERVICE_ACCEPT_SESSIONCHANGE
+        )
+
+    def SvcOtherEx(self, control: int, event_type: int, _data: Any) -> None:
+        if control == win32service.SERVICE_CONTROL_SESSIONCHANGE and self._runner is not None:
+            # 7 = WTS_SESSION_LOCK, 8 = WTS_SESSION_UNLOCK
+            if event_type == 7:
+                self._runner.set_session_locked(True)
+            elif event_type == 8:
+                self._runner.set_session_locked(False)
 
     def SvcStop(self) -> None:
         self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING)

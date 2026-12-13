@@ -110,11 +110,13 @@ class IpcServer:
         self,
         pipe_name: str = PIPE_NAME,
         on_tray_alive: Callable[[], None] | None = None,
+        on_tray_idle: Callable[[float], None] | None = None,
         status_provider: Callable[[], dict[str, Any]] | None = None,
         request_handler: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     ) -> None:
         self.pipe_name = pipe_name
         self._on_tray_alive = on_tray_alive
+        self._on_tray_idle = on_tray_idle
         self._status_provider = status_provider
         self._request_handler = request_handler
         self._stop_event = threading.Event()
@@ -257,6 +259,11 @@ class IpcServer:
         if op == "tray_alive":
             if self._on_tray_alive is not None:
                 self._on_tray_alive()
+            if self._on_tray_idle is not None and "idle_sec" in msg:
+                try:
+                    self._on_tray_idle(float(msg["idle_sec"]))
+                except (TypeError, ValueError):
+                    pass
             return {
                 "ok": True,
                 "op": "tray_alive",

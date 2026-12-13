@@ -13,6 +13,7 @@ from PIL import Image, ImageDraw
 
 from agent.service.config import PIPE_NAME
 from agent.service.ipc_server import send_pipe_request
+from agent.service.time_tracker import get_idle_seconds
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +60,10 @@ class TrayApp:
 
     def send_alive_once(self) -> dict[str, Any] | None:
         try:
-            resp = self._send_fn({"op": "tray_alive"}, self.pipe_name)
+            resp = self._send_fn(
+                {"op": "tray_alive", "idle_sec": get_idle_seconds()},
+                self.pipe_name,
+            )
         except Exception as exc:
             logger.debug("Chưa gửi được tray_alive tới service: %s", exc)
             return None
