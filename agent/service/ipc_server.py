@@ -179,23 +179,25 @@ class IpcServer:
         )
 
     def _accept_loop(self) -> None:
-        sa_ready = False
-        while not self._stop_event.is_set():
-            try:
-                pipe = self._create_pipe_instance()
-                if not sa_ready:
-                    self._ready_event.set()
-                    sa_ready = True
-            except Exception:
-                logger.exception("Không thể tạo Named Pipe %s", self.pipe_name)
-                self._ready_event.set()
-                break
+        try:
+            pipe = self._create_pipe_instance()
+        except Exception:
+            logger.exception("Không thể tạo Named Pipe %s", self.pipe_name)
+            self._ready_event.set()
+            return
+        self._ready_event.set()
 
+        while not self._stop_event.is_set():
             try:
                 win32pipe.ConnectNamedPipe(pipe, None)
             except pywintypes.error as exc:
                 if exc.winerror != winerror.ERROR_PIPE_CONNECTED:
                     win32api.CloseHandle(pipe)
+                    try:
+                        pipe = self._create_pipe_instance()
+                    except Exception:
+                        logger.exception("Không thể tạo lại Named Pipe %s", self.pipe_name)
+                        break
                     continue
 
             if self._stop_event.is_set():
@@ -206,6 +208,13 @@ class IpcServer:
                 win32api.CloseHandle(pipe)
                 break
 
+            # Tạo sẵn instance kế tiếp trước khi phục vụ client để không bị hụt pipe khi gọi liên tiếp.
+            try:
+                next_pipe = self._create_pipe_instance()
+            except Exception:
+                logger.exception("Không thể tạo Named Pipe kế tiếp %s", self.pipe_name)
+                next_pipe = None
+
             t = threading.Thread(
                 target=self._handle_client,
                 args=(pipe,),
@@ -213,6 +222,9 @@ class IpcServer:
                 daemon=True,
             )
             t.start()
+            if next_pipe is None:
+                break
+            pipe = next_pipe
 
     def _handle_client(self, pipe: int) -> None:
         try:

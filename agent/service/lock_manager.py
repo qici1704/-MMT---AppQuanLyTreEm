@@ -56,21 +56,60 @@ class LockManager:
         self._warned_minutes: set[int] = set()
         self._grace_started_mono: float | None = None
         self._locked_by_policy = False
+        self._remote_locked = False
         self._last_lock_attempt_mono: float | None = None
         self.lock_reason = ""
 
     @property
     def in_grace_period(self) -> bool:
-        return self._grace_started_mono is not None and not self._locked_by_policy
+        return self._grace_started_mono is not None and not self.is_locked
 
     @property
     def is_locked(self) -> bool:
-        return self._locked_by_policy
+        return self._locked_by_policy or self._remote_locked
 
     def reset(self) -> None:
         """Hủy trạng thái khóa và ân hạn (ví dụ khi offline quá 7 ngày hoặc thiết bị bị thu hồi)."""
         self._grace_started_mono = None
         self._locked_by_policy = False
+        self._remote_locked = False
+        self._last_lock_attempt_mono = None
+        self.lock_reason = ""
+
+    def force_lock(
+        self,
+        *,
+        policy_id: str,
+        device_id: str,
+        child_id: str,
+        quota_used_sec: int = 0,
+        reason: str = "remote_lock_now",
+    ) -> bool:
+        """Khóa phiên Windows ngay lập tức theo lệnh khẩn từ phụ huynh (<= 5s)."""
+        now_mono = self._monotonic_fn()
+        self._grace_started_mono = None
+        self._remote_locked = True
+        self._locked_by_policy = True
+        self.lock_reason = reason
+        self._last_lock_attempt_mono = now_mono
+        locked = bool(self._lock_fn())
+        if locked:
+            self._enqueue_event(
+                device_id=device_id,
+                child_id=child_id,
+                policy_id=policy_id,
+                event_type="locked",
+                subject=reason,
+                duration_sec=quota_used_sec,
+            )
+            logger.info("Đã thực thi lệnh khóa khẩn cấp (lý do=%s)", reason)
+        return locked
+
+    def unlock_override(self) -> None:
+        """Mở trạng thái khóa từ xa hoặc tạm xóa trạng thái khóa/ân hạn khi phụ huynh cho phép."""
+        self._grace_started_mono = None
+        self._locked_by_policy = False
+        self._remote_locked = False
         self._last_lock_attempt_mono = None
         self.lock_reason = ""
 
@@ -201,6 +240,16 @@ class LockManager:
         grace_sec = max(0, int(quota_cfg.get("grace_period_sec", 60)))
 
         self._handle_warnings(status, policy, device_id, child_id)
+
+        if self._remote_locked:
+            return self._execute_lock(
+                now_mono,
+                self.lock_reason or "remote_lock_now",
+                status,
+                policy_id,
+                device_id,
+                child_id,
+            )
 
         if not status.must_lock:
             self.reset()

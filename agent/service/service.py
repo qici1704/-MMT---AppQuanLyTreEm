@@ -14,7 +14,7 @@ import time
 import uuid
 import winreg
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, Protocol
 
 import servicemanager
 import win32event
@@ -31,10 +31,21 @@ from .app_blocker import AppBlocker
 from .config import AgentConfig, load_config
 from .ipc_server import IpcServer
 from .lock_manager import LockManager
-from .storage import AgentStorage
+from .storage import AgentStorage, utc_now_iso
 from .time_tracker import TimeStatus, TimeTracker
+from .ws_client import WsClient
 
 logger = logging.getLogger(__name__)
+
+
+class DnsProxyProtocol(Protocol):
+    """Giao diện chuẩn Service <-> DNS Proxy (docs/api_contract.md mục 4)."""
+
+    def start(self, on_event: Callable[[dict[str, Any]], None]) -> None: ...
+    def stop(self) -> None: ...
+    def update_policy(
+        self, dns_policy: dict[str, Any], policy_id: str, updated_by: str
+    ) -> None: ...
 
 
 def get_device_fingerprint() -> str:
@@ -71,6 +82,9 @@ class AgentRunner:
         time_tracker: TimeTracker | None = None,
         lock_manager: LockManager | None = None,
         app_blocker: AppBlocker | None = None,
+        ws_client: WsClient | None = None,
+        dns_proxy: DnsProxyProtocol | None = None,
+        enable_ws: bool = True,
     ) -> None:
         self.config = config
         self._owns_storage = storage is None
@@ -90,11 +104,13 @@ class AgentRunner:
 
         self._stop_event = threading.Event()
         self._lock = threading.Lock()
+        self._cmd_lock = threading.Lock()
         self._started_at: float | None = None
         self._last_tray_alive: float | None = None
         self._last_heartbeat_at: float = 0.0
         self._last_app_scan_at: float = 0.0
         self._last_time_status: TimeStatus | None = None
+        self._dns_relaxed_for_offline = False
         self.stop_reason: str = ""
         self.agent_state: str = "starting"
 
@@ -112,6 +128,22 @@ class AgentRunner:
         self.app_blocker = app_blocker or AppBlocker(
             self.storage, self.ipc_server.push_notification
         )
+        self.dns_proxy = dns_proxy
+        self._owns_ws = ws_client is None and enable_ws
+        if ws_client is not None:
+            self.ws_client: WsClient | None = ws_client
+        elif enable_ws:
+            self.ws_client = WsClient(
+                config,
+                self.storage,
+                self.api_client,
+                on_policy_updated=self._on_ws_policy_updated,
+                on_command=self.handle_command,
+                on_request_resolved=self._on_ws_request_resolved,
+                on_revoked=self._on_device_revoked,
+            )
+        else:
+            self.ws_client = None
 
     def set_session_locked(self, locked: bool) -> None:
         self.time_tracker.set_scm_session_locked(locked)
@@ -119,6 +151,7 @@ class AgentRunner:
     def _on_device_revoked(self) -> None:
         self.agent_state = "revoked"
         self.lock_manager.reset()
+        self._relax_dns_policy()
         self.ipc_server.push_notification(
             {
                 "op": "request_resolved",
@@ -126,6 +159,194 @@ class AgentRunner:
                 "parent_reply": "Thiết bị đã bị gỡ khỏi tài khoản phụ huynh, cần ghép lại.",
             }
         )
+
+    def _sync_dns_policy(self, policy: dict[str, Any]) -> None:
+        if self.dns_proxy is None:
+            return
+        dns_cfg = policy.get("dns")
+        if isinstance(dns_cfg, dict):
+            self._dns_relaxed_for_offline = False
+            self.dns_proxy.update_policy(
+                dns_cfg,
+                str(policy.get("policy_id", "")),
+                str(policy.get("updated_by", "")),
+            )
+
+    def _relax_dns_policy(self) -> None:
+        if self.dns_proxy is None or self._dns_relaxed_for_offline:
+            return
+        self._dns_relaxed_for_offline = True
+        self.dns_proxy.update_policy(
+            {
+                "safe_search": False,
+                "always_allow_domains": [],
+                "allowed_domains": [],
+                "blocked_domains": [],
+                "blocked_categories": [],
+                "doh_blocklist": [],
+            },
+            "",
+            "",
+        )
+
+    def on_dns_event(self, event: dict[str, Any]) -> None:
+        """Nhận callback sự kiện từ DNS Proxy, lưu đúng 7 trường và đẩy lý do chặn ra Tray."""
+        state = self.storage.get_device_state()
+        if state is None or state["revoked"]:
+            return
+        cached = self.storage.get_policy()
+        fallback_pol_id = cached["policy_id"] if cached else ""
+        ev_type = str(event.get("type", ""))
+        subject = str(event.get("subject", ""))
+        if not ev_type or not subject:
+            return
+
+        self.storage.enqueue_event(
+            {
+                "ts": str(event.get("ts") or utc_now_iso()),
+                "device_id": state["device_id"],
+                "child_id": state["child_id"],
+                "type": ev_type,
+                "subject": subject,
+                "duration_sec": int(event.get("duration_sec", 0)),
+                "policy_id": str(event.get("policy_id") or fallback_pol_id),
+            }
+        )
+        if ev_type == "blocked_domain":
+            self.ipc_server.push_notification(
+                {
+                    "op": "notify_block",
+                    "kind": "domain",
+                    "subject": subject,
+                    "reason": str(
+                        event.get("reason") or "Trang web nằm trong danh sách bị chặn"
+                    ),
+                    "rule_owner": str(event.get("rule_owner") or "Phụ huynh"),
+                }
+            )
+
+    def _on_ws_policy_updated(self, msg: dict[str, Any]) -> None:
+        cached = self.storage.get_policy()
+        local_ver = cached["policy_version"] if cached else 0
+        target_ver = int(msg.get("policy_version", 0) or 0)
+        if target_ver and target_ver <= local_ver:
+            return
+        try:
+            policy = self.api_client.fetch_policy()
+            self._sync_dns_policy(policy)
+        except DeviceRevokedError:
+            self._on_device_revoked()
+        except (PolicyIntegrityError, ApiClientError) as exc:
+            logger.warning("Không tải được chính sách sau thông báo WebSocket: %s", exc)
+
+    def _on_ws_request_resolved(self, msg: dict[str, Any]) -> None:
+        self.ipc_server.push_notification(
+            {
+                "op": "request_resolved",
+                "request_id": str(msg.get("request_id", "")),
+                "status": str(msg.get("status", "")),
+                "parent_reply": str(msg.get("parent_reply", "")),
+            }
+        )
+
+    def handle_command(self, cmd: dict[str, Any]) -> bool:
+        """Thực thi lệnh khẩn (lock_now, unlock, add_time, wipe_cache), chống trùng và gửi ack."""
+        command_id = str(cmd.get("command_id", "")).strip()
+        cmd_type = str(cmd.get("type", "")).strip()
+        if not command_id or not cmd_type:
+            return False
+
+        with self._cmd_lock:
+            if self.storage.is_command_applied(command_id):
+                try:
+                    self.api_client.ack_command(
+                        command_id, status="applied", detail="Already applied"
+                    )
+                except ApiClientError:
+                    pass
+                return False
+
+            state = self.storage.get_device_state()
+            cached = self.storage.get_policy()
+            policy_id = cached["policy_id"] if cached else ""
+            payload = cmd.get("payload") if isinstance(cmd.get("payload"), dict) else {}
+            issued_by = str(cmd.get("issued_by") or "Phụ huynh")
+            detail = ""
+
+            if cmd_type == "lock_now":
+                today = self.time_tracker.current_logical_date()
+                used = self.storage.get_quota_used(today)
+                self.lock_manager.force_lock(
+                    policy_id=policy_id,
+                    device_id=state["device_id"] if state else "",
+                    child_id=state["child_id"] if state else "",
+                    quota_used_sec=used,
+                )
+                detail = "Locked workstation immediately"
+            elif cmd_type == "unlock":
+                self.lock_manager.unlock_override()
+                if state and policy_id:
+                    self.storage.enqueue_event(
+                        {
+                            "ts": utc_now_iso(),
+                            "device_id": state["device_id"],
+                            "child_id": state["child_id"],
+                            "type": "override_granted",
+                            "subject": "unlock",
+                            "duration_sec": 0,
+                            "policy_id": policy_id,
+                        }
+                    )
+                self.ipc_server.push_notification(
+                    {
+                        "op": "request_resolved",
+                        "status": "approved",
+                        "parent_reply": f"{issued_by} đã mở khóa thiết bị.",
+                    }
+                )
+                detail = "Unlocked workstation"
+            elif cmd_type == "add_time":
+                minutes = int(payload.get("minutes", 15))
+                if minutes <= 0:
+                    return False
+                self.time_tracker.add_bonus_minutes(minutes)
+                if self.lock_manager.lock_reason in ("quota_exceeded", "grace_period"):
+                    self.lock_manager.unlock_override()
+                if state and policy_id:
+                    self.storage.enqueue_event(
+                        {
+                            "ts": utc_now_iso(),
+                            "device_id": state["device_id"],
+                            "child_id": state["child_id"],
+                            "type": "override_granted",
+                            "subject": f"+{minutes}m",
+                            "duration_sec": minutes * 60,
+                            "policy_id": policy_id,
+                        }
+                    )
+                self.ipc_server.push_notification(
+                    {
+                        "op": "request_resolved",
+                        "status": "approved",
+                        "parent_reply": f"{issued_by} đã cộng thêm {minutes} phút sử dụng.",
+                    }
+                )
+                detail = f"Added {minutes} minutes"
+            elif cmd_type == "wipe_cache":
+                self.storage.wipe_cache()
+                detail = "Wiped local event cache"
+            else:
+                logger.warning("Bỏ qua lệnh không hỗ trợ: %s (%s)", cmd_type, command_id)
+                return False
+
+            self.storage.mark_command_applied(command_id, cmd_type)
+            try:
+                self.api_client.ack_command(command_id, status="applied", detail=detail)
+            except DeviceRevokedError:
+                self._on_device_revoked()
+            except ApiClientError as exc:
+                logger.warning("Chưa gửi được ack cho lệnh %s: %s", command_id, exc)
+            return True
 
     def mark_tray_alive(self) -> None:
         with self._lock:
@@ -207,7 +428,12 @@ class AgentRunner:
 
             latest_version = int(hb.get("latest_policy_version", local_version))
             if latest_version > local_version:
-                self.api_client.fetch_policy()
+                policy = self.api_client.fetch_policy()
+                self._sync_dns_policy(policy)
+
+            for cmd in hb.get("pending_commands") or []:
+                if isinstance(cmd, dict):
+                    self.handle_command(cmd)
 
             while self.api_client.send_events() is not None:
                 pass
@@ -237,6 +463,7 @@ class AgentRunner:
         if self.storage.is_offline_expired():
             self.agent_state = "offline_expired"
             self.lock_manager.reset()
+            self._relax_dns_policy()
             return
 
         policy_entry = self.storage.get_policy()
@@ -263,6 +490,19 @@ class AgentRunner:
         self._last_app_scan_at = 0.0
         self.stop_reason = ""
         self.ipc_server.start()
+        if self.dns_proxy is not None:
+            self.dns_proxy.start(self.on_dns_event)
+            state = self.storage.get_device_state()
+            cached = self.storage.get_policy()
+            if (
+                state is not None
+                and not state["revoked"]
+                and cached is not None
+                and not self.storage.is_offline_expired()
+            ):
+                self._sync_dns_policy(cached["policy"])
+        if self.ws_client is not None:
+            self.ws_client.start()
         logger.info("OpenGuard Kids Agent đã khởi động (pipe=%s)", self.config.pipe_name)
 
     def step(self) -> bool:
@@ -300,6 +540,13 @@ class AgentRunner:
         self._stop_event.set()
 
     def close(self) -> None:
+        if self.ws_client is not None and self._owns_ws:
+            self.ws_client.stop()
+        if self.dns_proxy is not None:
+            try:
+                self.dns_proxy.stop()
+            except Exception:
+                logger.exception("Lỗi khi dừng DNS Proxy")
         self.ipc_server.stop()
         if self._owns_client:
             self.api_client.close()
