@@ -1,0 +1,100 @@
+{
+  "version": "1.0",
+  "description": "Bộ 50 tên miền kiểm thử an toàn theo mục F2 (20 miền giáo dục phải có 0 dương tính giả; 20 miền dự kiến chặn phải đạt >= 95%; 10 miền kiểm chứng NT6, SafeSearch, DoH và chung). Tuyệt đối không dùng tên miền người lớn thật.",
+  "education_allow_20": [
+    "moet.gov.vn",
+    "hcmus.edu.vn",
+    "vnuhcm.edu.vn",
+    "hust.edu.vn",
+    "vnu.edu.vn",
+    "uit.edu.vn",
+    "olm.vn",
+    "vio.edu.vn",
+    "hocmai.vn",
+    "vndoc.com",
+    "loigiaihay.com",
+    "vietjack.com",
+    "khanacademy.org",
+    "coursera.org",
+    "duolingo.com",
+    "scratch.mit.edu",
+    "code.org",
+    "vi.wikipedia.org",
+    "geogebra.org",
+    "docs.python.org"
+  ],
+  "expected_blocked_20": [
+    "example-social.test",
+    "m.example-social.test",
+    "facebook.com",
+    "m.facebook.com",
+    "instagram.com",
+    "tiktok.com",
+    "reddit.com",
+    "discord.com",
+    "example-game.test",
+    "play.example-game.test",
+    "roblox.com",
+    "www.roblox.com",
+    "store.steampowered.com",
+    "poki.com",
+    "y8.com",
+    "example-adult.test",
+    "sub.example-adult.test",
+    "sim-adult-01.test",
+    "sim-gambling-01.test",
+    "sim-violence-01.test"
+  ],
+  "special_cases_10": [
+    {
+      "domain": "111.gov.vn",
+      "expected_action": "allow",
+      "note": "NT6 Tổng đài quốc gia bảo vệ trẻ em 111 (miễn chặn ưu tiên cao nhất)"
+    },
+    {
+      "domain": "portal.moet.gov.vn",
+      "expected_action": "allow",
+      "note": "NT6 miền con của Bộ Giáo dục"
+    },
+    {
+      "domain": "vnexpress.net",
+      "expected_action": "allow",
+      "note": "Báo điện tử công khai không nằm trong danh sách chặn"
+    },
+    {
+      "domain": "example.org",
+      "expected_action": "allow",
+      "note": "Miền chuẩn RFC 2606 an toàn"
+    },
+    {
+      "domain": "notfacebook.test",
+      "expected_action": "allow",
+      "note": "Tên gần giống facebook nhưng không phải miền con -> không được chặn nhầm"
+    },
+    {
+      "domain": "www.google.com",
+      "expected_action": "safesearch",
+      "note": "Cưỡng chế Google SafeSearch -> forcesafesearch.google.com"
+    },
+    {
+      "domain": "www.bing.com",
+      "expected_action": "safesearch",
+      "note": "Cưỡng chế Bing SafeSearch -> strict.bing.com"
+    },
+    {
+      "domain": "duckduckgo.com",
+      "expected_action": "safesearch",
+      "note": "Cưỡng chế DuckDuckGo SafeSearch -> safe.duckduckgo.com"
+    },
+    {
+      "domain": "dns.google",
+      "expected_action": "block",
+      "note": "Chặn điểm cuối DoH phổ biến bằng NXDOMAIN"
+    },
+    {
+      "domain": "use-application-dns.net",
+      "expected_action": "block",
+      "note": "Trả NXDOMAIN cho tên miền canary của Firefox để tắt DoH"
+    }
+  ]
+}
