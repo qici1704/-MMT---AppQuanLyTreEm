@@ -110,11 +110,13 @@ class IpcServer:
         self,
         pipe_name: str = PIPE_NAME,
         on_tray_alive: Callable[[], None] | None = None,
+        on_tray_idle: Callable[[float], None] | None = None,
         status_provider: Callable[[], dict[str, Any]] | None = None,
         request_handler: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     ) -> None:
         self.pipe_name = pipe_name
         self._on_tray_alive = on_tray_alive
+        self._on_tray_idle = on_tray_idle
         self._status_provider = status_provider
         self._request_handler = request_handler
         self._stop_event = threading.Event()
@@ -177,23 +179,25 @@ class IpcServer:
         )
 
     def _accept_loop(self) -> None:
-        sa_ready = False
-        while not self._stop_event.is_set():
-            try:
-                pipe = self._create_pipe_instance()
-                if not sa_ready:
-                    self._ready_event.set()
-                    sa_ready = True
-            except Exception:
-                logger.exception("Không thể tạo Named Pipe %s", self.pipe_name)
-                self._ready_event.set()
-                break
+        try:
+            pipe = self._create_pipe_instance()
+        except Exception:
+            logger.exception("Không thể tạo Named Pipe %s", self.pipe_name)
+            self._ready_event.set()
+            return
+        self._ready_event.set()
 
+        while not self._stop_event.is_set():
             try:
                 win32pipe.ConnectNamedPipe(pipe, None)
             except pywintypes.error as exc:
                 if exc.winerror != winerror.ERROR_PIPE_CONNECTED:
                     win32api.CloseHandle(pipe)
+                    try:
+                        pipe = self._create_pipe_instance()
+                    except Exception:
+                        logger.exception("Không thể tạo lại Named Pipe %s", self.pipe_name)
+                        break
                     continue
 
             if self._stop_event.is_set():
@@ -204,6 +208,13 @@ class IpcServer:
                 win32api.CloseHandle(pipe)
                 break
 
+            # Tạo sẵn instance kế tiếp trước khi phục vụ client để không bị hụt pipe khi gọi liên tiếp.
+            try:
+                next_pipe = self._create_pipe_instance()
+            except Exception:
+                logger.exception("Không thể tạo Named Pipe kế tiếp %s", self.pipe_name)
+                next_pipe = None
+
             t = threading.Thread(
                 target=self._handle_client,
                 args=(pipe,),
@@ -211,6 +222,9 @@ class IpcServer:
                 daemon=True,
             )
             t.start()
+            if next_pipe is None:
+                break
+            pipe = next_pipe
 
     def _handle_client(self, pipe: int) -> None:
         try:
@@ -257,6 +271,11 @@ class IpcServer:
         if op == "tray_alive":
             if self._on_tray_alive is not None:
                 self._on_tray_alive()
+            if self._on_tray_idle is not None and "idle_sec" in msg:
+                try:
+                    self._on_tray_idle(float(msg["idle_sec"]))
+                except (TypeError, ValueError):
+                    pass
             return {
                 "ok": True,
                 "op": "tray_alive",
