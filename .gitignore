@@ -3,7 +3,8 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
-.venv/
-__pycache__/
-*.py[cod]
-.pytest_cache/
+server/data/
+*.db
+*.db-wal
+*.db-shm
+.env
