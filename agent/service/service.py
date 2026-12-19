@@ -15,6 +15,7 @@ import uuid
 import winreg
 from pathlib import Path
 from typing import Any, Callable, Protocol
+from urllib.parse import urlparse, urlunparse
 
 import servicemanager
 import win32event
@@ -64,6 +65,22 @@ def get_device_fingerprint() -> str:
 
 def get_os_version() -> str:
     return f"{platform.system()} {platform.release()} ({platform.version()})"
+
+
+def build_child_report_url(server_url: str) -> str:
+    """Suy ra đường dẫn báo cáo cho trẻ từ server_url (bỏ hậu tố /api/v1)."""
+    raw = (server_url or "").strip().rstrip("/")
+    if not raw:
+        return ""
+    parsed = urlparse(raw)
+    if not parsed.scheme or not parsed.netloc:
+        return ""
+    path = parsed.path.rstrip("/")
+    if path.endswith("/api/v1"):
+        path = path[: -len("/api/v1")]
+    elif path == "/api":
+        path = ""
+    return urlunparse((parsed.scheme, parsed.netloc, f"{path}/child/report", "", "", ""))
 
 
 class AgentRunner:
@@ -376,6 +393,10 @@ class AgentRunner:
             remaining_sec = self.time_tracker.peek_status(
                 policy_entry["policy"]
             ).remaining_sec
+        override_report_url = str(getattr(self.config, "child_report_url", "") or "").strip()
+        child_report_url = override_report_url or build_child_report_url(
+            self.config.server_url
+        )
         return {
             "enrolled": state is not None and not state["revoked"],
             "revoked": bool(state and state["revoked"]),
@@ -386,7 +407,7 @@ class AgentRunner:
             "locked": self.lock_manager.is_locked,
             "in_grace_period": self.lock_manager.in_grace_period,
             "clock_tamper_detected": self.time_tracker.clock_tamper_detected,
-            "child_report_url": "",
+            "child_report_url": child_report_url,
         }
 
     def _handle_tray_request(self, msg: dict[str, Any]) -> dict[str, Any]:
@@ -554,6 +575,14 @@ class AgentRunner:
             self.storage.close()
 
 
+def _build_dns_proxy(cfg: AgentConfig) -> DnsProxyProtocol | None:
+    if not cfg.dns_enabled:
+        return None
+    from agent.dns.proxy import DnsProxy
+
+    return DnsProxy(host=cfg.dns_host, port=cfg.dns_port)
+
+
 class OpenGuardKidsService(win32serviceutil.ServiceFramework):
     """Windows Service chính thức chạy dưới LocalSystem."""
 
@@ -594,7 +623,12 @@ class OpenGuardKidsService(win32serviceutil.ServiceFramework):
             (self._svc_name_, ""),
         )
         cfg = load_config()
-        self._runner = AgentRunner(cfg, apply_acl=True, require_tray=True)
+        self._runner = AgentRunner(
+            cfg,
+            apply_acl=True,
+            require_tray=True,
+            dns_proxy=_build_dns_proxy(cfg),
+        )
         try:
             self._runner.run_forever()
         except Exception as exc:
@@ -603,9 +637,26 @@ class OpenGuardKidsService(win32serviceutil.ServiceFramework):
             self.ReportServiceStatus(win32service.SERVICE_STOPPED)
 
 
-def _run_console(data_dir: Path | None) -> int:
+def _run_console(
+    data_dir: Path | None,
+    dns_port: int | None = None,
+    no_dns: bool = False,
+) -> int:
     cfg = load_config(data_dir=data_dir)
-    runner = AgentRunner(cfg, apply_acl=False, require_tray=True)
+    if no_dns or dns_port is not None:
+        from dataclasses import replace
+
+        cfg = replace(
+            cfg,
+            dns_enabled=False if no_dns else cfg.dns_enabled,
+            dns_port=dns_port if dns_port is not None else cfg.dns_port,
+        )
+    runner = AgentRunner(
+        cfg,
+        apply_acl=False,
+        require_tray=True,
+        dns_proxy=_build_dns_proxy(cfg),
+    )
 
     def _sig_handler(_signum: int, _frame: Any) -> None:
         runner.stop()
@@ -645,10 +696,12 @@ def main(argv: list[str] | None = None) -> int:
         parser.add_argument("--console", action="store_true", help="Chạy ở chế độ console")
         parser.add_argument("--enroll", metavar="CODE", help="Ghép đôi bằng mã 8 ký tự")
         parser.add_argument("--data-dir", type=Path, default=None, help="Thư mục dữ liệu")
+        parser.add_argument("--dns-port", type=int, default=None, help="Cổng UDP cho DNS Proxy")
+        parser.add_argument("--no-dns", action="store_true", help="Tắt DNS Proxy khi chạy console")
         parsed = parser.parse_args(args_list)
         if parsed.enroll:
             return _run_enroll(parsed.enroll, parsed.data_dir)
-        return _run_console(parsed.data_dir)
+        return _run_console(parsed.data_dir, dns_port=parsed.dns_port, no_dns=parsed.no_dns)
 
     if len(args_list) == 0:
         servicemanager.Initialize()
