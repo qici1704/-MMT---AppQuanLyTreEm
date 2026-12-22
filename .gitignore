@@ -4,6 +4,7 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 server/data/
+server/certs/
 *.db
 *.db-wal
 *.db-shm
