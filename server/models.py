@@ -18,6 +18,17 @@ def format_utc(dt: datetime | None) -> str | None:
     return dt.replace(microsecond=0).isoformat() + "Z"
 
 
+def parse_utc(ts: str) -> datetime:
+    """Parse ISO-8601 timestamp string into naive UTC datetime."""
+    raw = ts.strip()
+    if raw.endswith("Z"):
+        raw = raw[:-1] + "+00:00"
+    dt = datetime.fromisoformat(raw)
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
+
+
 def build_default_policy_content(age_group: str = "6-11") -> dict[str, Any]:
     """Default policy sections matching docs/api_contract.md section 2.4."""
     # 07:00 - 21:00 allowed (slots 14..41 = '1')
@@ -221,3 +232,55 @@ class AuditLog(Base):
     old_value_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     new_value_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+
+class EventBatch(Base):
+    __tablename__ = "event_batches"
+
+    idempotency_key: Mapped[str] = mapped_column(String(128), primary_key=True)
+    device_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("devices.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    child_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("children.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    accepted_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    received_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+
+class EventRecord(Base):
+    __tablename__ = "events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    ts: Mapped[datetime] = mapped_column(DateTime, index=True, nullable=False)
+    device_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("devices.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    child_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("children.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    event_type: Mapped[str] = mapped_column(String(32), index=True, nullable=False)
+    subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    duration_sec: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    policy_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    received_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+
+class ChildRequest(Base):
+    __tablename__ = "child_requests"
+
+    request_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    child_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("children.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    device_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("devices.id", ondelete="SET NULL"), nullable=True
+    )
+    request_type: Mapped[str] = mapped_column(String(32), nullable=False)  # extra_time | unblock_domain
+    subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    message: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False)  # pending | approved | rejected
+    parent_reply: Mapped[str | None] = mapped_column(Text, nullable=True)
+    resolved_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
