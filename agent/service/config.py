@@ -56,6 +56,17 @@ class AgentConfig:
     tray_alive_timeout_sec: int = TRAY_ALIVE_TIMEOUT_SEC
     offline_max_days: int = DEFAULT_OFFLINE_MAX_DAYS
     clock_drift_warn_sec: int = CLOCK_DRIFT_WARN_SEC
+    dns_enabled: bool = True
+    dns_host: str = "127.0.0.1"
+    dns_port: int = 53
+
+
+def _parse_bool(val: object, default: bool) -> bool:
+    if val is None:
+        return default
+    if isinstance(val, bool):
+        return val
+    return str(val).strip().lower() in ("1", "true", "yes", "on")
 
 
 def load_config(data_dir: Path | None = None) -> AgentConfig:
@@ -78,9 +89,26 @@ def load_config(data_dir: Path | None = None) -> AgentConfig:
         or file_cfg.get("cert_sha256")
         or ""
     )
+    dns_enabled = _parse_bool(
+        os.environ.get("OGK_DNS_ENABLED")
+        if "OGK_DNS_ENABLED" in os.environ
+        else file_cfg.get("dns_enabled"),
+        True,
+    )
+    dns_host = str(
+        os.environ.get("OGK_DNS_HOST") or file_cfg.get("dns_host") or "127.0.0.1"
+    ).strip()
+    dns_port = int(
+        os.environ.get("OGK_DNS_PORT")
+        if "OGK_DNS_PORT" in os.environ
+        else file_cfg.get("dns_port", 53)
+    )
     return AgentConfig(
         data_dir=resolved_dir,
         db_path=resolved_dir / "agent.db",
         server_url=server_url,
         cert_sha256=cert_sha256,
+        dns_enabled=dns_enabled,
+        dns_host=dns_host,
+        dns_port=dns_port,
     )
