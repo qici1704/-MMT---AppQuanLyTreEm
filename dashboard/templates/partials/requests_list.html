@@ -1,0 +1,56 @@
+{% if feedback %}
+  <div class="alert {{ feedback.level }}">{{ feedback.message }}</div>
+{% endif %}
+
+{% for req in requests_list %}
+  <div class="req-item">
+    <div class="item-head">
+      <div>
+        {% if req.type == 'extra_time' %}
+          <strong>Xin thêm {{ req.subject }} phút</strong>
+        {% else %}
+          <strong>Báo chặn nhầm: <code>{{ req.subject }}</code></strong>
+        {% endif %}
+      </div>
+      <span class="badge {{ req.status }}">
+        {% if req.status == 'pending' %}Đang chờ duyệt{% elif req.status == 'approved' %}Đã đồng ý{% else %}Đã từ chối{% endif %}
+      </span>
+    </div>
+
+    <p style="margin:4px 0 8px;">{{ req.message or '(Không có lời nhắn)' }}</p>
+    <div class="muted" style="font-size:12.5px; margin-bottom:8px;">
+      Gửi lúc: <code>{{ req.created_at }}</code>
+      {% if req.resolved_at %} · Phản hồi lúc <code>{{ req.resolved_at }}</code> bởi <strong>{{ req.resolved_by }}</strong>{% endif %}
+    </div>
+
+    {% if req.status == 'pending' %}
+      <form hx-post="/dashboard/requests/{{ req.request_id }}/decision?child_id={{ selected_child.id }}"
+            hx-target="#requests-container"
+            hx-swap="innerHTML">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        <div class="field">
+          <input type="text" name="parent_reply" placeholder="Lời nhắn gửi cho trẻ (vd: Mẹ đồng ý thêm 15 phút để làm bài)" />
+        </div>
+        {% if req.type == 'extra_time' %}
+          <div class="field">
+            <label class="field-label">Số phút cộng thêm (nếu đồng ý)</label>
+            <input type="number" name="grant_minutes" min="1" max="240" value="{{ req.subject if req.subject.isdigit() else 15 }}" />
+          </div>
+        {% endif %}
+        <div class="btn-row">
+          <button type="submit" name="decision" value="approved" class="btn btn-success btn-sm"
+                  onclick="this.form.querySelector('input[name=decision_val]').value='approved'">Đồng ý</button>
+          <button type="submit" name="decision" value="rejected" class="btn btn-danger btn-sm"
+                  onclick="this.form.querySelector('input[name=decision_val]').value='rejected'">Từ chối</button>
+          <input type="hidden" name="decision_val" value="approved" />
+        </div>
+      </form>
+    {% elif req.parent_reply %}
+      <div class="alert" style="margin:6px 0 0; font-size:13.5px;">
+        <strong>Phản hồi của phụ huynh:</strong> {{ req.parent_reply }}
+      </div>
+    {% endif %}
+  </div>
+{% else %}
+  <p class="muted">Chưa có yêu cầu nào từ trẻ.</p>
+{% endfor %}

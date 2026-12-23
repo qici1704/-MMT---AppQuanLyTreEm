@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Báo cáo &amp; Audit — OpenGuard Kids{% endblock %}
+{% block content %}
+  <section class="card">
+    <div class="card-title">
+      <span>Báo cáo hoạt động của {{ selected_child.name }}</span>
+      <div class="btn-row">
+        <button class="btn btn-sm {% if range_type == 'day' %}btn-primary{% else %}btn-ghost{% endif %}"
+                hx-get="/dashboard/children/{{ selected_child.id }}/report-partial?range=day&date={{ target_date }}"
+                hx-target="#report-container"
+                hx-swap="innerHTML">Hôm nay</button>
+        <button class="btn btn-sm {% if range_type == 'week' %}btn-primary{% else %}btn-ghost{% endif %}"
+                hx-get="/dashboard/children/{{ selected_child.id }}/report-partial?range=week&date={{ target_date }}"
+                hx-target="#report-container"
+                hx-swap="innerHTML">7 ngày qua</button>
+      </div>
+    </div>
+
+    <div id="report-container">
+      {% include "partials/report_body.html" %}
+    </div>
+  </section>
+
+  <section class="card">
+    <h2 class="card-title">Lịch sử thay đổi luật &amp; hành động (Audit Log — NT5)</h2>
+    <p class="muted" style="margin-top:0;">
+      Ghi nhận đầy đủ người thực hiện, vai trò, thời điểm, địa chỉ IP và giá trị thay đổi. Trẻ cũng xem được lịch sử này để đảm bảo minh bạch.
+    </p>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Thời điểm (UTC)</th>
+            <th>Người thực hiện</th>
+            <th>Hành động</th>
+            <th>IP</th>
+            <th>Chi tiết</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for log in audit_logs %}
+            <tr>
+              <td><code>{{ log.timestamp }}</code></td>
+              <td><strong>{{ log.actor_username }}</strong> <span class="muted">({{ log.actor_role }})</span></td>
+              <td><code>{{ log.action }}</code></td>
+              <td><code>{{ log.ip_address or '-' }}</code></td>
+              <td style="max-width:300px; word-break:break-word; font-size:12.5px;">
+                {{ log.summary }}
+              </td>
+            </tr>
+          {% else %}
+            <tr><td colspan="5" class="muted">Chưa có nhật ký thay đổi nào.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+{% endblock %}

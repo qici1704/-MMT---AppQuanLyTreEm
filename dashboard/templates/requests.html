@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Yêu cầu của trẻ — OpenGuard Kids{% endblock %}
+{% block content %}
+  <section class="card">
+    <h2 class="card-title">
+      <span>Yêu cầu từ {{ selected_child.name }}</span>
+      <button class="btn btn-ghost btn-sm"
+              hx-get="/dashboard/children/{{ selected_child.id }}/requests-partial"
+              hx-target="#requests-container"
+              hx-swap="innerHTML">Làm mới</button>
+    </h2>
+    <p class="muted" style="margin-top:0;">
+      Khi bấm <strong>Đồng ý</strong>, hệ thống tự động gửi phản hồi tới Tray của trẻ và cộng giờ hoặc mở khóa tên miền ngay qua WebSocket.
+    </p>
+    <div id="requests-container">
+      {% include "partials/requests_list.html" %}
+    </div>
+  </section>
+{% endblock %}
