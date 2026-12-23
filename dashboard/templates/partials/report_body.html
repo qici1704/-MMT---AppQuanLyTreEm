@@ -1,0 +1,87 @@
+<div class="muted" style="margin-bottom:10px;">
+  Kỳ báo cáo: <strong>{{ 'Hôm nay' if report.range == 'day' else '7 ngày qua' }}</strong>
+  (<code>{{ report.from_date }}</code> → <code>{{ report.to_date }}</code>)
+</div>
+
+<div class="grid-4" style="margin-bottom:16px;">
+  <div class="kpi">
+    <div class="kpi-label">Thời gian sử dụng</div>
+    <div class="kpi-val">{{ report.total_active_minutes }}p</div>
+    <div class="kpi-sub">Hạn mức ngày: {{ report.quota_minutes }} phút</div>
+  </div>
+  <div class="kpi">
+    <div class="kpi-label">Chặn ứng dụng</div>
+    <div class="kpi-val">{{ report.blocked_counts.app }}</div>
+    <div class="kpi-sub">Lần chặn tiến trình</div>
+  </div>
+  <div class="kpi">
+    <div class="kpi-label">Chặn website</div>
+    <div class="kpi-val">{{ report.blocked_counts.domain }}</div>
+    <div class="kpi-sub">Lần chặn DNS</div>
+  </div>
+  <div class="kpi">
+    <div class="kpi-label">Yêu cầu của trẻ</div>
+    <div class="kpi-val">{{ report.requests_summary.pending }}</div>
+    <div class="kpi-sub">Chờ duyệt ({{ report.requests_summary.approved }} đồng ý)</div>
+  </div>
+</div>
+
+<div class="grid-2" style="margin-bottom:14px;">
+  <div>
+    <h3 style="margin:0 0 10px; font-size:15.5px;">Top 10 ứng dụng sử dụng</h3>
+    {% set max_app = report.top_apps[0].duration_sec if report.top_apps and report.top_apps[0].duration_sec > 0 else 1 %}
+    {% for app in report.top_apps %}
+      <div class="bar-row">
+        <div class="bar-meta">
+          <span><strong>{{ app.app_name }}</strong></span>
+          <span>{{ app.minutes }} phút ({{ app.count }} phiên)</span>
+        </div>
+        <div class="bar-track">
+          <div class="bar-fill" style="width: {{ ((app.duration_sec / max_app) * 100) | round(0) }}%;"></div>
+        </div>
+      </div>
+    {% else %}
+      <p class="muted">Chưa có dữ liệu ứng dụng trong kỳ này.</p>
+    {% endfor %}
+  </div>
+
+  <div>
+    <h3 style="margin:0 0 10px; font-size:15.5px;">Top 10 tên miền</h3>
+    {% set max_dom = report.top_domains[0].total_count if report.top_domains and report.top_domains[0].total_count > 0 else 1 %}
+    {% for dom in report.top_domains %}
+      <div class="bar-row">
+        <div class="bar-meta">
+          <span><code>{{ dom.domain }}</code></span>
+          <span>{{ dom.total_count }} lượt {% if dom.blocked_count %}(chặn {{ dom.blocked_count }}){% endif %}</span>
+        </div>
+        <div class="bar-track">
+          <div class="bar-fill {% if dom.blocked_count %}danger{% endif %}" style="width: {{ ((dom.total_count / max_dom) * 100) | round(0) }}%;"></div>
+        </div>
+      </div>
+    {% else %}
+      <p class="muted">Chưa có dữ liệu tên miền trong kỳ này.</p>
+    {% endfor %}
+  </div>
+</div>
+
+{% if report.recent_blocks %}
+  <h3 style="margin:12px 0 8px; font-size:15.5px;">Các lần chặn gần nhất</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Thời điểm</th><th>Loại</th><th>Đối tượng</th></tr></thead>
+      <tbody>
+        {% for b in report.recent_blocks %}
+          <tr>
+            <td><code>{{ b.ts }}</code></td>
+            <td><span class="badge revoked">{{ 'Ứng dụng' if b.type == 'blocked_app' else 'Website' }}</span></td>
+            <td><code>{{ b.subject }}</code></td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% endif %}
+
+<div class="alert" style="margin-top:14px; margin-bottom:0; font-size:13px;">
+  <strong>Minh bạch dữ liệu (NT2):</strong> {{ report.data_collection_notice }}
+</div>

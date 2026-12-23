@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block title %}Thiết bị &amp; Lệnh — OpenGuard Kids{% endblock %}
+{% block content %}
+  {% if selected_child %}
+  <div class="grid-2">
+    <!-- Ghép máy mới -->
+    <section class="card">
+      <h2 class="card-title">Ghép máy Windows mới cho {{ selected_child.name }}</h2>
+      <p class="muted">
+        Tạo mã ghép <strong>8 ký tự</strong> dùng một lần, có hiệu lực trong <strong>10 phút</strong>.
+        Nhập mã này vào Windows Agent trên máy của trẻ.
+      </p>
+      <form hx-post="/dashboard/children/{{ selected_child.id }}/enroll-codes"
+            hx-target="#enroll-code-result"
+            hx-swap="innerHTML">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        <label class="check-item" style="margin-bottom:10px;">
+          <input type="checkbox" name="consent_accepted" value="true" checked required />
+          <span>Tôi đồng ý cài đặt minh bạch &amp; thu thập siêu dữ liệu tối thiểu (NĐ 13/2023)</span>
+        </label>
+        <div class="field">
+          <input type="text" name="consent_note" placeholder="Ghi chú đồng ý (tùy chọn)" />
+        </div>
+        <button type="submit" class="btn btn-primary" style="width:100%;">
+          Tạo mã ghép 8 ký tự
+        </button>
+      </form>
+      <div id="enroll-code-result"></div>
+    </section>
+
+    <!-- Thêm hồ sơ trẻ mới -->
+    <section class="card">
+      <h2 class="card-title">Thêm hồ sơ trẻ mới</h2>
+      <p class="muted">Hỗ trợ quản lý nhiều trẻ và nhiều máy Windows trong cùng tài khoản phụ huynh.</p>
+      <form method="post" action="/dashboard/children">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        <div class="field">
+          <label class="field-label">Tên của trẻ</label>
+          <input type="text" name="name" required placeholder="Ví dụ: Bé Minh" />
+        </div>
+        <div class="field">
+          <label class="field-label">Nhóm tuổi (áp luật mặc định)</label>
+          <select name="age_group">
+            <option value="6-11">6 – 11 tuổi (chặn cao + SafeSearch)</option>
+            <option value="12-15">12 – 15 tuổi</option>
+            <option value="16-17">16 – 17 tuổi</option>
+          </select>
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label class="field-label">Tài khoản xem báo cáo (tùy chọn)</label>
+            <input type="text" name="child_username" placeholder="vd: minh_view" />
+          </div>
+          <div class="field">
+            <label class="field-label">Mật khẩu tài khoản trẻ</label>
+            <input type="password" name="child_password" placeholder="Tối thiểu 6 ký tự" />
+          </div>
+        </div>
+        <button type="submit" class="btn btn-ghost" style="width:100%;">Tạo hồ sơ trẻ</button>
+      </form>
+    </section>
+  </div>
+
+  <!-- Danh sách thiết bị & điều khiển từ xa -->
+  <section class="card">
+    <h2 class="card-title">
+      <span>Thiết bị của {{ selected_child.name }} &amp; Điều khiển khẩn</span>
+      <button class="btn btn-ghost btn-sm"
+              hx-get="/dashboard/children/{{ selected_child.id }}/devices-partial"
+              hx-target="#devices-container"
+              hx-swap="innerHTML">Làm mới</button>
+    </h2>
+    <div id="cmd-feedback"></div>
+    <div id="devices-container">
+      {% include "partials/devices_list.html" %}
+    </div>
+  </section>
+  {% else %}
+  <section class="card">
+    <h2 class="card-title">Tạo hồ sơ trẻ đầu tiên</h2>
+    <form method="post" action="/dashboard/children">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+      <div class="field">
+        <label class="field-label">Tên của trẻ</label>
+        <input type="text" name="name" required placeholder="Bé An" />
+      </div>
+      <div class="field">
+        <label class="field-label">Nhóm tuổi</label>
+        <select name="age_group">
+          <option value="6-11">6 – 11 tuổi</option>
+          <option value="12-15">12 – 15 tuổi</option>
+          <option value="16-17">16 – 17 tuổi</option>
+        </select>
+      </div>
+      <button type="submit" class="btn btn-primary">Tạo hồ sơ</button>
+    </form>
+  </section>
+  {% endif %}
+{% endblock %}

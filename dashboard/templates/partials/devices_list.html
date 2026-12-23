@@ -1,0 +1,54 @@
+{% if feedback %}
+  <div class="alert {{ feedback.level }}">{{ feedback.message }}</div>
+{% endif %}
+
+{% for dev in devices %}
+  <div class="device-item">
+    <div class="item-head">
+      <div>
+        <strong>{{ dev.device_name }}</strong>
+        <span class="muted">({{ dev.os_version or 'Windows' }})</span>
+      </div>
+      {% if dev.status == 'revoked' %}
+        <span class="badge revoked">Đã thu hồi</span>
+      {% elif dev.ws_online %}
+        <span class="badge online">Đang online (WS)</span>
+      {% else %}
+        <span class="badge offline">Ngoại tuyến / Chờ Heartbeat</span>
+      {% endif %}
+    </div>
+
+    <div class="muted" style="font-size:13px; margin-bottom:10px;">
+      ID: <code>{{ dev.device_id }}</code> ·
+      Chính sách: <strong>v{{ dev.last_policy_version }}</strong> ·
+      Trạng thái: <code>{{ dev.last_agent_state or 'unknown' }}</code> ·
+      Lần cuối: <code>{{ dev.last_seen_at or 'chưa có' }}</code>
+    </div>
+
+    {% if dev.status == 'active' %}
+      <div class="btn-row">
+        <button class="btn btn-warn btn-sm"
+                hx-post="/dashboard/devices/{{ dev.device_id }}/command?cmd_type=lock_now&child_id={{ selected_child.id }}"
+                hx-target="#cmd-feedback"
+                hx-swap="innerHTML">Khóa ngay</button>
+        <button class="btn btn-success btn-sm"
+                hx-post="/dashboard/devices/{{ dev.device_id }}/command?cmd_type=unlock&child_id={{ selected_child.id }}"
+                hx-target="#cmd-feedback"
+                hx-swap="innerHTML">Mở khóa</button>
+        <button class="btn btn-primary btn-sm"
+                hx-post="/dashboard/devices/{{ dev.device_id }}/command?cmd_type=add_time&minutes=15&child_id={{ selected_child.id }}"
+                hx-target="#cmd-feedback"
+                hx-swap="innerHTML">+15 phút</button>
+        <button class="btn btn-danger btn-sm"
+                hx-post="/dashboard/devices/{{ dev.device_id }}/revoke?child_id={{ selected_child.id }}"
+                hx-target="#devices-container"
+                hx-swap="innerHTML"
+                hx-confirm="Thu hồi thiết bị {{ dev.device_name }}? Máy sẽ lập tức bị ngắt kết nối và cần ghép lại.">
+          Thu hồi máy
+        </button>
+      </div>
+    {% endif %}
+  </div>
+{% else %}
+  <p class="muted">Chưa có máy Windows nào được ghép cho hồ sơ này. Hãy tạo mã ghép 8 ký tự ở khung phía trên.</p>
+{% endfor %}

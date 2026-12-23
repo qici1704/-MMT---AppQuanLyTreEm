@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Quản lý dữ liệu — OpenGuard Kids{% endblock %}
+{% block content %}
+  <section class="card">
+    <h2 class="card-title">Quyền riêng tư &amp; Xóa dữ liệu của {{ selected_child.name }} (F3, F5)</h2>
+    <div class="alert">
+      <strong>Tự động dọn dẹp sau 90 ngày:</strong> Máy chủ tự động xóa mọi sự kiện hoạt động cũ hơn 90 ngày.
+      Bạn cũng có thể yêu cầu xóa toàn bộ dữ liệu ngay lập tức — các máy Windows đang ngoại tuyến sẽ tự xóa cache SQLite cục bộ ngay khi kết nối lại và không thể đẩy ngược dữ liệu cũ lên máy chủ.
+    </div>
+
+    <div id="wipe-feedback"></div>
+
+    <form hx-post="/dashboard/children/{{ selected_child.id }}/wipe-data"
+          hx-target="#deletion-status-container"
+          hx-swap="innerHTML"
+          hx-confirm="Bạn chắc chắn muốn XÓA TOÀN BỘ lịch sử hoạt động và yêu cầu của {{ selected_child.name }} trên máy chủ và yêu cầu xóa cache trên tất cả thiết bị?">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+      <button type="submit" class="btn btn-danger">
+        Xóa toàn bộ dữ liệu hoạt động của {{ selected_child.name }}
+      </button>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2 class="card-title">
+      <span>Trạng thái xóa dữ liệu &amp; xác nhận xóa cache trên thiết bị</span>
+      <button class="btn btn-ghost btn-sm"
+              hx-get="/dashboard/children/{{ selected_child.id }}/deletion-status-partial"
+              hx-target="#deletion-status-container"
+              hx-swap="innerHTML">Làm mới</button>
+    </h2>
+    <div id="deletion-status-container">
+      {% include "partials/deletion_status.html" %}
+    </div>
+  </section>
+{% endblock %}

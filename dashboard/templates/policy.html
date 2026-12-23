@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% block title %}Luật &amp; Lịch — OpenGuard Kids{% endblock %}
+{% block content %}
+  <section class="card">
+    <h2 class="card-title">
+      <span>Chính sách của {{ selected_child.name }}</span>
+      <span class="badge online">Phiên bản v{{ policy.policy_version }}</span>
+    </h2>
+    <p class="muted" style="margin-top:0;">
+      Cập nhật gần nhất bởi <strong>{{ policy.updated_by }}</strong> lúc <code>{{ policy.updated_at }}</code>.
+      Mọi thay đổi sẽ tự động ký <code>HMAC-SHA256</code>, ghi <code>audit_logs</code> và đẩy xuống máy trẻ qua WebSocket.
+    </p>
+
+    <div id="policy-feedback"></div>
+
+    <form hx-post="/dashboard/children/{{ selected_child.id }}/policy"
+          hx-target="#policy-feedback"
+          hx-swap="innerHTML">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+
+      <!-- 1. Quota -->
+      <h3 style="margin:14px 0 8px;">1. Giới hạn giờ sử dụng (F1)</h3>
+      <div class="grid-2">
+        <div class="field">
+          <label class="field-label">Quota ngày thường (Thứ 2–6, phút/ngày)</label>
+          <input type="number" name="weekday_minutes" min="0" max="1440" value="{{ policy.quota.weekday_minutes }}" required />
+        </div>
+        <div class="field">
+          <label class="field-label">Quota cuối tuần (Thứ 7–CN, phút/ngày)</label>
+          <input type="number" name="weekend_minutes" min="0" max="1440" value="{{ policy.quota.weekend_minutes }}" required />
+        </div>
+        <div class="field">
+          <label class="field-label">Không thao tác ngừng đếm sau (giây)</label>
+          <input type="number" name="idle_timeout_sec" min="30" max="3600" value="{{ policy.quota.idle_timeout_sec }}" required />
+        </div>
+        <div class="field">
+          <label class="field-label">Ân hạn lưu bài trước khi khóa (giây)</label>
+          <input type="number" name="grace_period_sec" min="0" max="600" value="{{ policy.quota.grace_period_sec }}" required />
+        </div>
+      </div>
+
+      <!-- 2. Schedule 7x48 -->
+      <h3 style="margin:18px 0 8px;">2. Khung giờ cho phép (Lịch 7×48)</h3>
+      <div class="grid-2">
+        <div class="field">
+          <label class="field-label">Ngày thường (Thứ 2–6): Từ giờ</label>
+          <select name="weekday_start">
+            {% for opt in half_hour_options %}
+              <option value="{{ opt.idx }}" {% if opt.idx == sched_form.weekday_start %}selected{% endif %}>{{ opt.label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label class="field-label">Ngày thường (Thứ 2–6): Đến giờ</label>
+          <select name="weekday_end">
+            {% for opt in half_hour_options %}
+              <option value="{{ opt.idx }}" {% if opt.idx == sched_form.weekday_end %}selected{% endif %}>{{ opt.label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label class="field-label">Cuối tuần (Thứ 7–CN): Từ giờ</label>
+          <select name="weekend_start">
+            {% for opt in half_hour_options %}
+              <option value="{{ opt.idx }}" {% if opt.idx == sched_form.weekend_start %}selected{% endif %}>{{ opt.label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label class="field-label">Cuối tuần (Thứ 7–CN): Đến giờ</label>
+          <select name="weekend_end">
+            {% for opt in half_hour_options %}
+              <option value="{{ opt.idx }}" {% if opt.idx == sched_form.weekend_end %}selected{% endif %}>{{ opt.label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+      <div class="sched-preview">
+        {% for idx in range(7) %}<div>{{ day_names[idx] }}: {{ policy.schedule_7x48[idx] }}</div>{% endfor %}
+      </div>
+
+      <!-- 3. App Blocking -->
+      <h3 style="margin:18px 0 8px;">3. Chặn ứng dụng (F2)</h3>
+      <div class="field">
+        <label class="field-label">Danh sách ứng dụng bị chặn (mỗi dòng: <code>ten_tien_trinh.exe | sha256_tuy_chon | lý do</code>)</label>
+        <textarea name="app_rules_text" placeholder="game.exe | | Trò chơi ngoài giờ học">{{ app_rules_text }}</textarea>
+      </div>
+
+      <!-- 4. DNS & SafeSearch -->
+      <h3 style="margin:18px 0 8px;">4. Lọc Website, Phân loại &amp; SafeSearch (F2, NT6)</h3>
+      <label class="check-item" style="margin-bottom:12px;">
+        <input type="checkbox" name="safe_search" value="true" {% if policy.dns.safe_search %}checked{% endif %} />
+        <span>Bật bắt buộc SafeSearch (Google, Bing, YouTube)</span>
+      </label>
+
+      <label class="field-label">Chặn theo nhóm nội dung (6 nhóm chuẩn)</label>
+      <div class="check-grid" style="margin-bottom:12px;">
+        {% for cat_id, cat_label in category_options %}
+          <label class="check-item">
+            <input type="checkbox" name="blocked_categories" value="{{ cat_id }}"
+                   {% if cat_id in policy.dns.blocked_categories %}checked{% endif %} />
+            <span>{{ cat_label }}</span>
+          </label>
+        {% endfor %}
+      </div>
+
+      <div class="grid-2">
+        <div class="field">
+          <label class="field-label">Tên miền bị chặn riêng (mỗi dòng 1 miền)</label>
+          <textarea name="blocked_domains_text" placeholder="example-social.test">{{ blocked_domains_text }}</textarea>
+        </div>
+        <div class="field">
+          <label class="field-label">Tên miền được phép riêng (ghi đè nhóm chặn)</label>
+          <textarea name="allowed_domains_text" placeholder="hocmai.vn">{{ allowed_domains_text }}</textarea>
+        </div>
+        <div class="field">
+          <label class="field-label">Miền thiết yếu miễn chặn (ưu tiên cao nhất — NT6)</label>
+          <textarea name="always_allow_domains_text">{{ always_allow_domains_text }}</textarea>
+        </div>
+        <div class="field">
+          <label class="field-label">Chặn máy chủ DoH (mỗi dòng 1 miền)</label>
+          <textarea name="doh_blocklist_text">{{ doh_blocklist_text }}</textarea>
+        </div>
+      </div>
+
+      <div class="field">
+        <label class="field-label">Giới hạn ngoại tuyến tối đa (ngày — mục 4.3)</label>
+        <input type="number" name="offline_max_days" min="1" max="30" value="{{ policy.offline_max_days }}" />
+      </div>
+
+      <button type="submit" class="btn btn-primary" style="width:100%; margin-top:6px;">
+        Lưu chính sách &amp; Đẩy xuống máy trẻ ngay
+      </button>
+    </form>
+  </section>
+{% endblock %}

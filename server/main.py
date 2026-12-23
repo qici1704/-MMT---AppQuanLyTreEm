@@ -1,7 +1,11 @@
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.responses import RedirectResponse
+from fastapi.staticfiles import StaticFiles
 
+from dashboard.router import STATIC_DIR as DASHBOARD_STATIC_DIR
+from dashboard.router import router as dashboard_router
 from server.config import settings
 from server.db import SessionLocal
 from server.errors import register_exception_handlers
@@ -19,7 +23,6 @@ async def _lifespan(_app: FastAPI):
         finally:
             db.close()
     except Exception:
-        # Ignore before initial migration runs
         pass
     yield
 
@@ -32,6 +35,7 @@ def create_app() -> FastAPI:
     )
     register_exception_handlers(app)
 
+    # REST & WebSocket APIs
     app.include_router(auth.router)
     app.include_router(children.router)
     app.include_router(enroll.router)
@@ -41,6 +45,14 @@ def create_app() -> FastAPI:
     app.include_router(requests.router)
     app.include_router(reports.router)
     app.include_router(data_retention.router)
+
+    # Parent Dashboard (Jinja2 + HTMX)
+    app.mount("/dashboard/static", StaticFiles(directory=str(DASHBOARD_STATIC_DIR)), name="dashboard_static")
+    app.include_router(dashboard_router)
+
+    @app.get("/", include_in_schema=False)
+    def root_redirect():
+        return RedirectResponse("/dashboard/overview", status_code=303)
 
     @app.get("/health", tags=["system"])
     def health():

@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="csrf-token" content="{{ csrf_token }}" />
+  <title>{% block title %}OpenGuard Kids — Dashboard Phụ huynh{% endblock %}</title>
+  <link rel="stylesheet" href="/dashboard/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        OpenGuard Kids · Phụ huynh
+      </div>
+      <div class="user-bar">
+        <span class="user-pill">{{ user.username }} ({{ user.role }})</span>
+        <form method="post" action="/dashboard/logout" style="margin:0;">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+          <button type="submit" class="btn btn-outline-light">Đăng xuất</button>
+        </form>
+      </div>
+    </div>
+  </header>
+
+  <div class="subbar">
+    <div class="subbar-inner">
+      <div class="child-pills">
+        <span class="muted" style="font-weight:700;">Hồ sơ trẻ:</span>
+        {% for c in children %}
+          <a href="/dashboard/{{ active_tab }}?child_id={{ c.id }}"
+             class="child-pill {% if selected_child and c.id == selected_child.id %}active{% endif %}">
+            {{ c.name }} ({{ c.age_group }})
+          </a>
+        {% endfor %}
+        {% if not children %}
+          <span class="muted">Chưa có hồ sơ trẻ nào.</span>
+        {% endif %}
+      </div>
+    </div>
+
+    {% if selected_child %}
+    <nav class="tabs">
+      <a href="/dashboard/overview?child_id={{ selected_child.id }}"
+         class="tab-link {% if active_tab == 'overview' %}active{% endif %}">Thiết bị &amp; Lệnh</a>
+      <a href="/dashboard/policy?child_id={{ selected_child.id }}"
+         class="tab-link {% if active_tab == 'policy' %}active{% endif %}">Luật &amp; Lịch</a>
+      <a href="/dashboard/requests?child_id={{ selected_child.id }}"
+         class="tab-link {% if active_tab == 'requests' %}active{% endif %}">
+         Yêu cầu{% if pending_requests_count %} ({{ pending_requests_count }}){% endif %}
+      </a>
+      <a href="/dashboard/reports?child_id={{ selected_child.id }}"
+         class="tab-link {% if active_tab == 'reports' %}active{% endif %}">Báo cáo &amp; Audit</a>
+      <a href="/dashboard/data?child_id={{ selected_child.id }}"
+         class="tab-link {% if active_tab == 'data' %}active{% endif %}">Dữ liệu</a>
+    </nav>
+    {% endif %}
+  </div>
+
+  <main class="container">
+    {% if flash %}
+      <div class="alert {{ flash.level }}">{{ flash.message }}</div>
+    {% endif %}
+    {% block content %}{% endblock %}
+  </main>
+
+  <script src="/dashboard/static/htmx-client.js"></script>
+</body>
+</html>

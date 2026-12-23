@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Đăng nhập — OpenGuard Kids</title>
+  <link rel="stylesheet" href="/dashboard/static/styles.css" />
+</head>
+<body>
+  <div class="login-shell">
+    <div class="login-card">
+      <h1>OpenGuard Kids</h1>
+      <p class="muted" style="margin-top:0; margin-bottom:18px;">
+        Đăng nhập tài khoản phụ huynh để quản lý thời gian, ứng dụng và website cho trẻ.
+      </p>
+
+      {% if error %}
+        <div class="alert danger">{{ error }}</div>
+      {% endif %}
+
+      <form method="post" action="/dashboard/login">
+        <div class="field">
+          <label class="field-label" for="username">Tên đăng nhập</label>
+          <input id="username" name="username" type="text" required autocomplete="username" placeholder="parent1" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="password">Mật khẩu</label>
+          <input id="password" name="password" type="password" required autocomplete="current-password" placeholder="••••••••" />
+        </div>
+        <button type="submit" class="btn btn-primary" style="width:100%; margin-top:6px;">
+          Đăng nhập
+        </button>
+      </form>
+
+      <div class="alert" style="margin-top:16px; margin-bottom:0; font-size:13px;">
+        <strong>Tài khoản mẫu (Lab):</strong><br/>
+        <code>parent1</code> / <code>Parent1@123</code> (Bé An)<br/>
+        <code>parent2</code> / <code>Parent2@123</code> (Bé Bình)
+      </div>
+    </div>
+  </div>
+</body>
+</html>
