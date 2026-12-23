@@ -1,0 +1,449 @@
+"""Cổng minh bạch cho trẻ — 'Hôm nay em đã dùng gì?' (/child/login, /child/report) — Người 3."""
+
+from __future__ import annotations
+
+import json
+import secrets
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, Depends, Form, Query, Request
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.templating import Jinja2Templates
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from server.audit import record_audit
+from server.config import settings
+from server.db import get_db
+from server.deps import AuthContext, get_client_ip
+from server.models import (
+    Child,
+    ChildRequest,
+    User,
+    UserSession,
+    format_utc,
+    utcnow,
+)
+from server.routers.policy import build_policy_payload, get_or_create_policy
+from server.routers.reports import get_child_audit_logs, get_child_report
+from server.security import generate_token, verify_password
+
+DASHBOARD_DIR = Path(__file__).resolve().parent
+TEMPLATES_DIR = DASHBOARD_DIR / "templates"
+
+templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+router = APIRouter(prefix="/child", tags=["child-portal"])
+
+CATEGORY_LABELS_VI: dict[str, str] = {
+    "education": "Giáo dục",
+    "entertainment": "Giải trí",
+    "social": "Mạng xã hội",
+    "games": "Trò chơi",
+    "gaming": "Trò chơi trực tuyến",
+    "adult_sim": "Nội dung không phù hợp lứa tuổi",
+    "inappropriate_sim": "Nội dung không phù hợp lứa tuổi",
+    "gambling": "Cờ bạc / Cá cược",
+    "violence": "Bạo lực",
+    "malware": "Mã độc / Lừa đảo",
+    "uncategorized": "Chưa phân loại",
+}
+
+ACTION_LABELS_VI: dict[str, str] = {
+    "policy_updated": "Cập nhật luật sử dụng",
+    "request_resolved": "Phản hồi yêu cầu của em",
+    "device_command": "Gửi lệnh điều khiển máy",
+    "device_enrolled": "Ghép đôi máy tính",
+    "device_revoked": "Gỡ liên kết máy tính",
+    "child_data_deleted": "Xóa dữ liệu hoạt động",
+    "account_locked": "Tạm khóa đăng nhập do nhập sai nhiều lần",
+}
+
+
+def _get_optional_auth(request: Request, db: Session) -> AuthContext | None:
+    sid = request.cookies.get(settings.session_cookie_name)
+    if not sid:
+        return None
+    sess = db.get(UserSession, sid)
+    if sess is None:
+        return None
+    if sess.expires_at <= utcnow():
+        db.delete(sess)
+        db.commit()
+        return None
+    user = db.get(User, sess.user_id)
+    if user is None:
+        return None
+    return AuthContext(user=user, session=sess)
+
+
+def _redirect_child_login(request: Request) -> Response:
+    if request.headers.get("HX-Request") == "true":
+        resp = HTMLResponse("", status_code=401)
+        resp.headers["HX-Redirect"] = "/child/login"
+        return resp
+    return RedirectResponse("/child/login", status_code=303)
+
+
+def _check_csrf_token(request: Request, auth: AuthContext, form_csrf: str | None = None) -> bool:
+    token = request.headers.get("X-CSRF-Token") or form_csrf or ""
+    return bool(token) and secrets.compare_digest(token, auth.session.csrf_token)
+
+
+def _require_child_auth(
+    request: Request,
+    db: Session,
+    requested_child_id: str | None = None,
+) -> tuple[AuthContext | None, Child | None, Response | None]:
+    auth = _get_optional_auth(request, db)
+    if auth is None:
+        return None, None, _redirect_child_login(request)
+
+    if auth.user.role != "child-view":
+        return (
+            None,
+            None,
+            HTMLResponse(
+                "<div style='font-family:sans-serif;padding:24px;'>"
+                "<h2>Trang này dành riêng cho tài khoản trẻ (child-view)</h2>"
+                "<p>Tài khoản phụ huynh hoặc quản trị vui lòng xem tại "
+                "<a href='/dashboard/reports'>Dashboard phụ huynh</a>.</p>"
+                "</div>",
+                status_code=403,
+            ),
+        )
+
+    child = db.scalar(select(Child).where(Child.child_user_id == auth.user.id))
+    if child is None:
+        return (
+            None,
+            None,
+            HTMLResponse(
+                "<div style='font-family:sans-serif;padding:24px;'>"
+                "<h2>Chưa có hồ sơ trẻ gắn với tài khoản này</h2>"
+                "<p>Nhờ bố mẹ kiểm tra lại tài khoản trên Dashboard phụ huynh nhé.</p>"
+                "</div>",
+                status_code=404,
+            ),
+        )
+
+    # Chống truy cập chéo hồ sơ (IDOR / F5): trẻ chỉ xem được đúng hồ sơ của mình
+    if requested_child_id and requested_child_id.strip() != child.id:
+        return (
+            None,
+            None,
+            HTMLResponse(
+                "<div style='font-family:sans-serif;padding:24px;'>"
+                "<h2>Không có quyền xem hồ sơ của bạn khác</h2>"
+                "<p>Tài khoản của em chỉ được phép xem báo cáo và lịch sử luật của chính mình.</p>"
+                "</div>",
+                status_code=403,
+            ),
+        )
+
+    return auth, child, None
+
+
+def _format_audit_summary(item: dict[str, Any]) -> str:
+    action = str(item.get("action") or "")
+    old_val = item.get("old_value")
+    new_val = item.get("new_value")
+
+    if action == "policy_updated" and isinstance(new_val, dict):
+        ver = new_val.get("policy_version", "?")
+        old_q = (old_val or {}).get("quota", {}) if isinstance(old_val, dict) else {}
+        new_q = new_val.get("quota", {}) if isinstance(new_val, dict) else {}
+        wd_old = old_q.get("weekday_minutes")
+        wd_new = new_q.get("weekday_minutes")
+        we_old = old_q.get("weekend_minutes")
+        we_new = new_q.get("weekend_minutes")
+        parts = [f"Phiên bản luật v{ver}"]
+        if wd_old is not None and wd_new is not None and wd_old != wd_new:
+            parts.append(f"hạn mức ngày thường {wd_old}p → {wd_new}p")
+        elif wd_new is not None:
+            parts.append(f"hạn mức ngày thường {wd_new}p")
+        if we_old is not None and we_new is not None and we_old != we_new:
+            parts.append(f"cuối tuần {we_old}p → {we_new}p")
+        new_dns = new_val.get("dns", {}) if isinstance(new_val, dict) else {}
+        if "safe_search" in new_dns:
+            parts.append("SafeSearch: " + ("Bật" if new_dns.get("safe_search") else "Tắt"))
+        return "; ".join(parts)
+
+    if action == "request_resolved" and isinstance(new_val, dict):
+        status = new_val.get("status", "")
+        status_vi = "đồng ý" if status == "approved" else "chưa đồng ý"
+        reply = new_val.get("parent_reply") or ""
+        return f"Bố mẹ {status_vi}" + (f": “{reply}”" if reply else "")
+
+    if action == "device_command" and isinstance(new_val, dict):
+        cmd_type = new_val.get("type", "")
+        mapping = {
+            "lock_now": "Khóa máy ngay",
+            "unlock": "Mở khóa máy",
+            "add_time": "Cộng thêm giờ sử dụng",
+            "wipe_cache": "Xóa bộ nhớ đệm cục bộ",
+        }
+        return mapping.get(cmd_type, f"Lệnh {cmd_type}")
+
+    if isinstance(new_val, dict):
+        return json.dumps(new_val, ensure_ascii=False)
+    return "-"
+
+
+def _child_audit_view(db: Session, auth: AuthContext, child_id: str) -> list[dict[str, Any]]:
+    raw = get_child_audit_logs(child_id=child_id, limit=50, offset=0, auth=auth, db=db)
+    out: list[dict[str, Any]] = []
+    for item in raw.get("items", []):
+        action = str(item.get("action") or "")
+        out.append(
+            {
+                "timestamp": item.get("timestamp", ""),
+                "actor_username": item.get("actor_username", ""),
+                "actor_role": item.get("actor_role", ""),
+                "action": action,
+                "action_label": ACTION_LABELS_VI.get(action, action),
+                "summary": _format_audit_summary(item),
+            }
+        )
+    return out
+
+
+def _child_requests_view(db: Session, child_id: str) -> list[dict[str, Any]]:
+    rows = db.scalars(
+        select(ChildRequest)
+        .where(ChildRequest.child_id == child_id)
+        .order_by(ChildRequest.created_at.desc())
+        .limit(20)
+    ).all()
+    status_vi = {
+        "pending": "Đang chờ bố mẹ duyệt",
+        "approved": "Bố mẹ đã đồng ý",
+        "rejected": "Chưa đồng ý",
+    }
+    type_vi = {
+        "extra_time": "Xin thêm giờ",
+        "unblock_domain": "Báo trang web bị chặn nhầm",
+    }
+    return [
+        {
+            "request_id": r.request_id,
+            "type": r.request_type,
+            "type_label": type_vi.get(r.request_type, r.request_type),
+            "subject": r.subject,
+            "message": r.message,
+            "status": r.status,
+            "status_label": status_vi.get(r.status, r.status),
+            "parent_reply": r.parent_reply or "",
+            "created_at": format_utc(r.created_at),
+            "resolved_at": format_utc(r.resolved_at),
+        }
+        for r in rows
+    ]
+
+
+def _policy_summary_view(db: Session, child: Child) -> dict[str, Any]:
+    policy_row = get_or_create_policy(db, child)
+    pol = build_policy_payload(policy_row)
+    quota = pol.get("quota", {})
+    dns_cfg = pol.get("dns", {})
+    raw_cats = dns_cfg.get("blocked_categories", []) or []
+    blocked_cats_vi = [CATEGORY_LABELS_VI.get(str(c), str(c)) for c in raw_cats]
+    return {
+        "policy_version": pol.get("policy_version", 1),
+        "updated_by": pol.get("updated_by", ""),
+        "weekday_minutes": int(quota.get("weekday_minutes", 90)),
+        "weekend_minutes": int(quota.get("weekend_minutes", 120)),
+        "safe_search": bool(dns_cfg.get("safe_search", True)),
+        "always_allow_domains": list(dns_cfg.get("always_allow_domains", [])),
+        "blocked_categories_vi": blocked_cats_vi,
+        "blocked_domains": list(dns_cfg.get("blocked_domains", [])),
+    }
+
+
+# ---------------- Auth pages for child-view ----------------
+
+
+@router.get("", response_class=HTMLResponse)
+def child_root():
+    return RedirectResponse("/child/report", status_code=303)
+
+
+@router.get("/login", response_class=HTMLResponse)
+def child_login_page(request: Request, db: Session = Depends(get_db)):
+    auth = _get_optional_auth(request, db)
+    if auth and auth.user.role == "child-view":
+        return RedirectResponse("/child/report", status_code=303)
+    return templates.TemplateResponse(request, "child/login.html", {"error": None})
+
+
+@router.post("/login", response_class=HTMLResponse)
+def child_login_submit(
+    request: Request,
+    username: str = Form(...),
+    password: str = Form(...),
+    db: Session = Depends(get_db),
+):
+    now = utcnow()
+    ip = get_client_ip(request)
+    user = db.scalar(select(User).where(User.username == username.strip()))
+
+    if user is not None and user.locked_until is not None and user.locked_until > now:
+        retry = max(1, int((user.locked_until - now).total_seconds()))
+        return templates.TemplateResponse(
+            request,
+            "child/login.html",
+            {
+                "error": f"Tài khoản đang tạm khóa do nhập sai 5 lần. Em thử lại sau {retry} giây nhé."
+            },
+            status_code=429,
+        )
+
+    if user is None or not verify_password(user.password_hash, password):
+        if user is not None:
+            user.failed_attempts += 1
+            if user.failed_attempts >= settings.max_failed_logins:
+                user.locked_until = now + timedelta(minutes=settings.lockout_minutes)
+                record_audit(
+                    db,
+                    action="account_locked",
+                    actor_user_id=user.id,
+                    actor_username=user.username,
+                    actor_role=user.role,
+                    ip_address=ip,
+                    new_value={"failed_attempts": user.failed_attempts},
+                )
+            db.commit()
+        return templates.TemplateResponse(
+            request,
+            "child/login.html",
+            {"error": "Tên đăng nhập hoặc mật khẩu chưa đúng."},
+            status_code=401,
+        )
+
+    if user.role != "child-view":
+        return templates.TemplateResponse(
+            request,
+            "child/login.html",
+            {
+                "error": "Tài khoản này là tài khoản phụ huynh/quản trị. Vui lòng đăng nhập ở Dashboard phụ huynh (/dashboard/login)."
+            },
+            status_code=403,
+        )
+
+    user.failed_attempts = 0
+    user.locked_until = None
+    sid = generate_token(32)
+    csrf = generate_token(32)
+    expires_at = now + timedelta(hours=settings.session_ttl_hours)
+
+    db.add(
+        UserSession(
+            id=sid,
+            user_id=user.id,
+            csrf_token=csrf,
+            ip_address=ip,
+            created_at=now,
+            expires_at=expires_at,
+        )
+    )
+    db.commit()
+
+    resp = RedirectResponse("/child/report", status_code=303)
+    resp.set_cookie(
+        key=settings.session_cookie_name,
+        value=sid,
+        httponly=True,
+        samesite="lax",
+        secure=settings.cookie_secure,
+        max_age=settings.session_ttl_hours * 3600,
+        path="/",
+    )
+    return resp
+
+
+@router.post("/logout")
+def child_logout_submit(
+    request: Request,
+    csrf_token: str = Form(default=""),
+    db: Session = Depends(get_db),
+):
+    auth = _get_optional_auth(request, db)
+    if auth is not None:
+        if not _check_csrf_token(request, auth, csrf_token):
+            return HTMLResponse("Thiếu hoặc sai CSRF token.", status_code=403)
+        db.delete(auth.session)
+        db.commit()
+    resp = RedirectResponse("/child/login", status_code=303)
+    resp.delete_cookie(key=settings.session_cookie_name, path="/")
+    return resp
+
+
+# ---------------- Main child transparency report ----------------
+
+
+@router.get("/report", response_class=HTMLResponse)
+def child_report_page(
+    request: Request,
+    child_id: str | None = Query(default=None),
+    range_type: str = Query(default="day", alias="range"),
+    target_date: str | None = Query(default=None, alias="date"),
+    db: Session = Depends(get_db),
+):
+    """Trang 'Hôm nay em đã dùng gì?' dành riêng cho trẻ (NT1, NT2, NT3, NT5, F3-F4)."""
+    auth, child, err_resp = _require_child_auth(request, db, requested_child_id=child_id)
+    if err_resp:
+        return err_resp
+    assert auth is not None and child is not None
+
+    rt = "week" if range_type == "week" else "day"
+    td = target_date or utcnow().date().isoformat()
+
+    # Gọi trực tiếp hàm báo cáo dùng chung của server để đảm bảo số liệu khớp 100% phụ huynh
+    report = get_child_report(child.id, range_type=rt, target_date=td, auth=auth, db=db)
+
+    return templates.TemplateResponse(
+        request,
+        "child/report.html",
+        {
+            "user": auth.user,
+            "csrf_token": auth.session.csrf_token,
+            "child": child,
+            "range_type": rt,
+            "target_date": td,
+            "report": report,
+            "policy_summary": _policy_summary_view(db, child),
+            "requests_list": _child_requests_view(db, child.id),
+            "audit_logs": _child_audit_view(db, auth, child.id),
+        },
+    )
+
+
+@router.get("/report-partial", response_class=HTMLResponse)
+def child_report_partial(
+    request: Request,
+    child_id: str | None = Query(default=None),
+    range_type: str = Query(default="day", alias="range"),
+    target_date: str | None = Query(default=None, alias="date"),
+    db: Session = Depends(get_db),
+):
+    """Fragment HTMX đổi nhanh giữa báo cáo 'Hôm nay' và '7 ngày qua'."""
+    auth, child, err_resp = _require_child_auth(request, db, requested_child_id=child_id)
+    if err_resp:
+        return err_resp
+    assert auth is not None and child is not None
+
+    rt = "week" if range_type == "week" else "day"
+    td = target_date or utcnow().date().isoformat()
+    report = get_child_report(child.id, range_type=rt, target_date=td, auth=auth, db=db)
+
+    return templates.TemplateResponse(
+        request,
+        "child/partials/report_body.html",
+        {
+            "child": child,
+            "range_type": rt,
+            "target_date": td,
+            "report": report,
+        },
+    )
