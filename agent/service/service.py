@@ -383,6 +383,11 @@ class AgentRunner:
             return False
         return (current - ref) > self.tray_timeout_sec
 
+    def _is_offline_expired(self) -> bool:
+        return self.storage.is_offline_expired(
+            now=self.time_tracker.trusted_utc_now()
+        )
+
     def get_status(self) -> dict[str, Any]:
         state = self.storage.get_device_state()
         policy_entry = self.storage.get_policy()
@@ -402,7 +407,7 @@ class AgentRunner:
             "revoked": bool(state and state["revoked"]),
             "agent_state": self.agent_state,
             "policy_version": policy_entry["policy_version"] if policy_entry else 0,
-            "offline_mode": self.storage.is_offline_expired() if state else False,
+            "offline_mode": self._is_offline_expired() if state else False,
             "remaining_sec": remaining_sec,
             "locked": self.lock_manager.is_locked,
             "in_grace_period": self.lock_manager.in_grace_period,
@@ -481,7 +486,7 @@ class AgentRunner:
             self.lock_manager.reset()
             self._last_time_status = None
             return
-        if self.storage.is_offline_expired():
+        if self._is_offline_expired():
             self.agent_state = "offline_expired"
             self.lock_manager.reset()
             self._relax_dns_policy()
@@ -519,7 +524,7 @@ class AgentRunner:
                 state is not None
                 and not state["revoked"]
                 and cached is not None
-                and not self.storage.is_offline_expired()
+                and not self._is_offline_expired()
             ):
                 self._sync_dns_policy(cached["policy"])
         if self.ws_client is not None:

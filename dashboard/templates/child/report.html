@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="csrf-token" content="{{ csrf_token }}" />
+  <title>Hôm nay em đã dùng gì? — {{ child.name }} · OpenGuard Kids</title>
+  <link rel="stylesheet" href="/dashboard/static/styles.css" />
+</head>
+<body>
+  <header class="topbar" style="background: linear-gradient(135deg, #065f46 0%, #047857 55%, #0284c7 100%);">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-dot" style="background:#fde68a;"></span>
+        OpenGuard Kids · Góc minh bạch của {{ child.name }}
+      </div>
+      <div class="user-bar">
+        <span class="user-pill">{{ user.username }} ({{ child.age_group }} tuổi)</span>
+        <form method="post" action="/child/logout" style="margin:0;">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+          <button type="submit" class="btn btn-outline-light">Đăng xuất</button>
+        </form>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="card">
+      <div class="card-title">
+        <span>Hôm nay em đã dùng gì?</span>
+        <div class="btn-row">
+          <button class="btn btn-sm {% if range_type == 'day' %}btn-primary{% else %}btn-ghost{% endif %}"
+                  hx-get="/child/report-partial?range=day&date={{ target_date }}"
+                  hx-target="#child-report-container"
+                  hx-swap="innerHTML">Hôm nay</button>
+          <button class="btn btn-sm {% if range_type == 'week' %}btn-primary{% else %}btn-ghost{% endif %}"
+                  hx-get="/child/report-partial?range=week&date={{ target_date }}"
+                  hx-target="#child-report-container"
+                  hx-swap="innerHTML">7 ngày qua</button>
+        </div>
+      </div>
+
+      <p class="muted" style="margin-top:0;">
+        Số liệu ở đây giống hệt báo cáo bố mẹ đang xem — mọi thứ đều rõ ràng và công khai với em (NT5).
+      </p>
+
+      <div id="child-report-container">
+        {% include "child/partials/report_body.html" %}
+      </div>
+    </section>
+
+    <section class="card">
+      <h2 class="card-title">Ứng dụng này ghi nhận gì về em? (NT1 &amp; NT2)</h2>
+      <p class="muted" style="margin-top:0;">
+        OpenGuard Kids là công cụ đồng hành giúp em học tập và dùng máy tính cân bằng, <strong>không phải phần mềm theo dõi lén</strong>.
+      </p>
+
+      <div class="grid-2">
+        <div class="alert" style="margin:0; background: var(--success-soft); border-color: #a7f3d0; color: #065f46;">
+          <strong>Ứng dụng CÓ ghi nhận:</strong>
+          <ul style="margin:8px 0 0; padding-left:18px;">
+            <li>Tổng số phút em dùng máy tính trong ngày.</li>
+            <li>Tên ứng dụng em mở (ví dụ: <code>chrome.exe</code>, <code>word.exe</code>).</li>
+            <li>Tên trang web chính (chỉ tên miền cấp hai như <code>wikipedia.org</code>).</li>
+            <li>Số lần một ứng dụng hoặc trang web bị chặn và các yêu cầu em gửi cho bố mẹ.</li>
+          </ul>
+        </div>
+
+        <div class="alert" style="margin:0; background: var(--primary-soft); border-color: #bfdbfe; color: #1e3a8a;">
+          <strong>Ứng dụng KHÔNG BAO GIỜ ghi nhận:</strong>
+          <ul style="margin:8px 0 0; padding-left:18px;">
+            <li><strong>KHÔNG</strong> chụp ảnh màn hình máy tính của em.</li>
+            <li><strong>KHÔNG</strong> ghi lại những phím em đã gõ.</li>
+            <li><strong>KHÔNG</strong> đọc tin nhắn, bài viết hay tiêu đề cửa sổ riêng tư.</li>
+            <li><strong>KHÔNG</strong> lưu đường dẫn URL chi tiết từng trang em đọc.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="alert" style="margin-top:12px; margin-bottom:0; font-size:13px;">
+        <strong>Cam kết kỹ thuật từ máy chủ:</strong> {{ report.data_collection_notice }}
+      </div>
+    </section>
+
+    <section class="card">
+      <h2 class="card-title">Luật đang áp dụng cho em (Phiên bản v{{ policy_summary.policy_version }})</h2>
+      <div class="grid-2">
+        <div>
+          <p style="margin:0 0 8px;">
+            <strong>Thời gian mỗi ngày:</strong>
+            Ngày thường <strong>{{ policy_summary.weekday_minutes }} phút</strong> ·
+            Cuối tuần <strong>{{ policy_summary.weekend_minutes }} phút</strong>.
+          </p>
+          <p style="margin:0 0 8px;">
+            <strong>Tìm kiếm an toàn (SafeSearch):</strong>
+            {% if policy_summary.safe_search %}
+              <span class="badge active">Đang bật</span>
+            {% else %}
+              <span class="badge">Đang tắt</span>
+            {% endif %}
+          </p>
+          <p style="margin:0;">
+            <strong>Các nhóm web đang hạn chế:</strong>
+            {% if policy_summary.blocked_categories_vi %}
+              {{ policy_summary.blocked_categories_vi | join(', ') }}
+            {% else %}
+              <span class="muted">Không có nhóm nào bị chặn</span>
+            {% endif %}
+          </p>
+        </div>
+
+        <div>
+          <p style="margin:0 0 6px;">
+            <strong>Các trang thiết yếu luôn được phép truy cập (NT6):</strong>
+          </p>
+          <div style="display:flex; flex-wrap:wrap; gap:6px;">
+            {% for dom in policy_summary.always_allow_domains %}
+              <span class="badge active"><code>{{ dom }}</code></span>
+            {% else %}
+              <span class="muted">Chưa cấu hình danh sách miễn chặn.</span>
+            {% endfor %}
+          </div>
+          <p class="muted" style="margin:8px 0 0; font-size:13px;">
+            Nếu em cần thêm giờ làm bài hoặc thấy một trang học tập bị chặn nhầm, hãy bấm nút <strong>Xin thêm giờ</strong> hoặc <strong>Báo chặn nhầm</strong> trên biểu tượng góc phải màn hình (Tray).
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2 class="card-title">Yêu cầu em đã gửi &amp; phản hồi của bố mẹ (NT3)</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Thời điểm (UTC)</th>
+              <th>Loại yêu cầu</th>
+              <th>Nội dung</th>
+              <th>Trạng thái</th>
+              <th>Phản hồi của bố mẹ</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for req in requests_list %}
+              <tr>
+                <td><code>{{ req.created_at }}</code></td>
+                <td><strong>{{ req.type_label }}</strong></td>
+                <td>
+                  <code>{{ req.subject }}</code>
+                  {% if req.message %}<div class="muted" style="font-size:13px;">{{ req.message }}</div>{% endif %}
+                </td>
+                <td>
+                  <span class="badge {% if req.status == 'approved' %}active{% elif req.status == 'rejected' %}revoked{% endif %}">
+                    {{ req.status_label }}
+                  </span>
+                </td>
+                <td>{{ req.parent_reply or '-' }}</td>
+              </tr>
+            {% else %}
+              <tr><td colspan="5" class="muted">Em chưa gửi yêu cầu nào.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2 class="card-title">Lịch sử thay đổi luật (Audit Log — NT5)</h2>
+      <p class="muted" style="margin-top:0;">
+        Mỗi khi bố mẹ thay đổi thời gian, thêm/bớt luật chặn hoặc gửi lệnh, hệ thống đều ghi lại tại đây để em luôn biết rõ.
+      </p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Thời điểm (UTC)</th>
+              <th>Người thực hiện</th>
+              <th>Hành động</th>
+              <th>Chi tiết</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for log in audit_logs %}
+              <tr>
+                <td><code>{{ log.timestamp }}</code></td>
+                <td><strong>{{ log.actor_username }}</strong> <span class="muted">({{ log.actor_role }})</span></td>
+                <td>{{ log.action_label }}</td>
+                <td style="max-width:340px; word-break:break-word; font-size:13px;">{{ log.summary }}</td>
+              </tr>
+            {% else %}
+              <tr><td colspan="4" class="muted">Chưa có thay đổi luật nào được ghi nhận.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script src="/dashboard/static/htmx-client.js"></script>
+</body>
+</html>
