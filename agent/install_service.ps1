@@ -1,4 +1,4 @@
-﻿#Requires -RunAsAdministrator
+#Requires -RunAsAdministrator
 <#
 .SYNOPSIS
     Cài đặt hoặc gỡ bỏ OpenGuard Kids Windows Service và Tray UI (NT1, F5).
