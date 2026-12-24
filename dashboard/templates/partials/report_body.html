@@ -1,6 +1,18 @@
-<div class="muted" style="margin-bottom:10px;">
-  Kỳ báo cáo: <strong>{{ 'Hôm nay' if report.range == 'day' else '7 ngày qua' }}</strong>
-  (<code>{{ report.from_date }}</code> → <code>{{ report.to_date }}</code>)
+<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+  <div class="muted">
+    Kỳ báo cáo: <strong>{{ 'Hôm nay' if report.range == 'day' else '7 ngày qua' }}</strong>
+    (<code>{{ report.from_date }}</code> → <code>{{ report.to_date }}</code>)
+  </div>
+  <div class="btn-row">
+    <a class="btn btn-ghost btn-sm"
+       href="/api/v1/reports/children/{{ report.child_id }}/export?format=csv&range={{ report.range }}&date={{ report.to_date }}">
+      Xuất CSV
+    </a>
+    <a class="btn btn-primary btn-sm"
+       href="/api/v1/reports/children/{{ report.child_id }}/export?format=pdf&range={{ report.range }}&date={{ report.to_date }}">
+      Xuất PDF
+    </a>
+  </div>
 </div>
 
 <div class="grid-4" style="margin-bottom:16px;">
@@ -23,6 +35,39 @@
     <div class="kpi-label">Yêu cầu của trẻ</div>
     <div class="kpi-val">{{ report.requests_summary.pending }}</div>
     <div class="kpi-sub">Chờ duyệt ({{ report.requests_summary.approved }} đồng ý)</div>
+  </div>
+</div>
+
+<!-- Biểu đồ cột phân bổ thời lượng theo giờ (ngày) / theo ngày (tuần) (F3) -->
+<div class="chart-card">
+  <div class="chart-header">
+    <strong>
+      {% if report.range == 'day' %}
+        Biểu đồ thời lượng theo giờ trong ngày (00h – 23h)
+      {% else %}
+        Biểu đồ thời lượng theo ngày trong tuần (7 ngày)
+      {% endif %}
+    </strong>
+    <span class="muted">Đơn vị: phút · Hạn mức ngày: {{ report.quota_minutes }}p</span>
+  </div>
+  {% set max_tl = namespace(sec=60) %}
+  {% for slot in report.timeline %}
+    {% if slot.duration_sec > max_tl.sec %}
+      {% set max_tl.sec = slot.duration_sec %}
+    {% endif %}
+  {% endfor %}
+  <div class="chart-scroll">
+    <div class="chart-bars {% if report.range == 'day' %}hourly{% endif %}">
+      {% for slot in report.timeline %}
+        {% set pct = ((slot.duration_sec / max_tl.sec) * 100) | round(0) | int %}
+        <div class="chart-col" title="{{ slot.label }}: {{ slot.minutes }} phút (chặn: {{ slot.blocked_count }})">
+          <div class="chart-val">{% if slot.minutes > 0 %}{{ slot.minutes }}p{% endif %}</div>
+          <div class="chart-bar {% if slot.duration_sec == 0 %}zero{% elif slot.blocked_count > 0 %}has-block{% endif %}"
+               style="height: {{ pct if slot.duration_sec > 0 else 2 }}%;"></div>
+          <div class="chart-label">{{ slot.label }}</div>
+        </div>
+      {% endfor %}
+    </div>
   </div>
 </div>
 

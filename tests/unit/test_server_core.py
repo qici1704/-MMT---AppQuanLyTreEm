@@ -27,11 +27,13 @@ from server.models import (
     build_default_policy_content,
     utcnow,
 )
+from server.rate_limit import login_ip_limiter
 from server.security import create_device_access_token, decrypt_aes_gcm, hash_password
 
 
 @pytest.fixture()
 def db_session(tmp_path: Path) -> Generator[Session, None, None]:
+    login_ip_limiter.reset()
     db_file = tmp_path / "server_test.db"
     eng = create_db_engine(f"sqlite:///{db_file.as_posix()}")
     Base.metadata.create_all(bind=eng)
@@ -42,7 +44,7 @@ def db_session(tmp_path: Path) -> Generator[Session, None, None]:
         now = utcnow()
         db.add_all(
             [
-                User(id="usr_admin", username="admin", password_hash=hash_password("Admin@123"), role="admin"),
+                User(id="usr_admin", username="admin", password_hash=hash_password("Admin@12345"), role="admin"),
                 User(id="usr_parent1", username="parent1", password_hash=hash_password("Parent1@123"), role="parent"),
                 User(id="usr_parent2", username="parent2", password_hash=hash_password("Parent2@123"), role="parent"),
                 User(id="usr_child1", username="child1", password_hash=hash_password("Child1@123"), role="child-view"),

@@ -1,9 +1,13 @@
+import csv
+import io
 import json
+import unicodedata
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query
+from fastapi.responses import Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -19,6 +23,183 @@ DATA_COLLECTION_NOTICE = (
     "Ứng dụng chỉ ghi nhận tổng thời gian sử dụng, tên ứng dụng, tên miền cấp hai và các lần bị chặn; "
     "KHÔNG chụp màn hình, KHÔNG ghi phím gõ, KHÔNG lưu đường dẫn URL đầy đủ hay nội dung tin nhắn."
 )
+
+VI_WEEKDAYS = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"]
+
+
+def _ascii_safe(text: str) -> str:
+    """Transliterate Vietnamese to clean ASCII for built-in Type1 PDF Helvetica font."""
+    replaced = text.replace("đ", "d").replace("Đ", "D")
+    nfkd = unicodedata.normalize("NFKD", replaced)
+    cleaned = "".join(ch for ch in nfkd if not unicodedata.combining(ch))
+    return cleaned.encode("ascii", errors="ignore").decode("ascii")
+
+
+def _pdf_escape(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def _build_report_csv(report: dict[str, Any]) -> bytes:
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+
+    writer.writerow(["OpenGuard Kids — Báo cáo hoạt động"])
+    writer.writerow(["Hồ sơ trẻ", report["child_name"], "Mã hồ sơ", report["child_id"]])
+    writer.writerow(["Kỳ báo cáo", report["range"], "Từ ngày", report["from_date"], "Đến ngày", report["to_date"]])
+    writer.writerow(["Tổng thời gian (phút)", report["total_active_minutes"], "Hạn mức ngày (phút)", report["quota_minutes"]])
+    writer.writerow(
+        [
+            "Chặn ứng dụng",
+            report["blocked_counts"]["app"],
+            "Chặn website",
+            report["blocked_counts"]["domain"],
+            "Tổng lần chặn",
+            report["blocked_counts"]["total"],
+        ]
+    )
+    writer.writerow([])
+
+    writer.writerow(["PHÂN BỔ THỜI LƯỢNG", "Thời lượng (phút)", "Thời lượng (giây)", "Số lần bị chặn"])
+    for slot in report["timeline"]:
+        writer.writerow([slot["label"], slot["minutes"], slot["duration_sec"], slot["blocked_count"]])
+    writer.writerow([])
+
+    writer.writerow(["TOP 10 ỨNG DỤNG", "Thời lượng (phút)", "Thời lượng (giây)", "Số phiên"])
+    for app in report["top_apps"]:
+        writer.writerow([app["app_name"], app["minutes"], app["duration_sec"], app["count"]])
+    writer.writerow([])
+
+    writer.writerow(["TOP 10 TÊN MIỀN", "Tổng lượt", "Lượt truy vấn", "Lượt bị chặn"])
+    for dom in report["top_domains"]:
+        writer.writerow([dom["domain"], dom["total_count"], dom["query_count"], dom["blocked_count"]])
+    writer.writerow([])
+
+    writer.writerow(["CÁC LẦN CHẶN GẦN NHẤT", "Loại", "Đối tượng", "Thiết bị"])
+    for b in report["recent_blocks"]:
+        writer.writerow([b["ts"], b["type"], b["subject"], b["device_id"]])
+
+    # UTF-8 BOM so Microsoft Excel displays Vietnamese diacritics properly
+    return ("\ufeff" + buf.getvalue()).encode("utf-8")
+
+
+def _build_report_pdf(report: dict[str, Any]) -> bytes:
+    """Build a clean, valid single/multi-page PDF 1.4 summary report without external deps."""
+    lines: list[tuple[int, str]] = []  # (font_size, text)
+    lines.append((15, "OpenGuard Kids - Activity Report"))
+    lines.append(
+        (
+            10,
+            f"Child: {_ascii_safe(report['child_name'])} ({report['child_id']}) | "
+            f"Range: {report['range']} ({report['from_date']} -> {report['to_date']})",
+        )
+    )
+    lines.append(
+        (
+            10,
+            f"Active time: {report['total_active_minutes']} min (Daily quota: {report['quota_minutes']} min) | "
+            f"Blocked apps: {report['blocked_counts']['app']} | Blocked domains: {report['blocked_counts']['domain']}",
+        )
+    )
+    lines.append((10, "-" * 86))
+
+    header_tl = "Usage Timeline by Day (7 days):" if report["range"] == "week" else "Usage Timeline by Hour (24h):"
+    lines.append((12, header_tl))
+    for slot in report["timeline"]:
+        if report["range"] == "week" or slot["duration_sec"] > 0 or slot["blocked_count"] > 0:
+            lines.append(
+                (
+                    9,
+                    f"  {_ascii_safe(slot['label']):<12} : {slot['minutes']:>6.1f} min  |  blocked: {slot['blocked_count']}",
+                )
+            )
+    if report["range"] == "day" and all(s["duration_sec"] == 0 and s["blocked_count"] == 0 for s in report["timeline"]):
+        lines.append((9, "  (No activity recorded for this day)"))
+
+    lines.append((10, "-" * 86))
+    lines.append((12, "Top 10 Applications:"))
+    if report["top_apps"]:
+        for idx, app in enumerate(report["top_apps"], 1):
+            lines.append((9, f"  {idx:>2}. {_ascii_safe(app['app_name']):<32} {app['minutes']:>6.1f} min ({app['count']} sessions)"))
+    else:
+        lines.append((9, "  (None)"))
+
+    lines.append((10, "-" * 86))
+    lines.append((12, "Top 10 Domains:"))
+    if report["top_domains"]:
+        for idx, dom in enumerate(report["top_domains"], 1):
+            lines.append(
+                (
+                    9,
+                    f"  {idx:>2}. {_ascii_safe(dom['domain']):<32} total: {dom['total_count']:>4} (blocked: {dom['blocked_count']})",
+                )
+            )
+    else:
+        lines.append((9, "  (None)"))
+
+    lines.append((10, "-" * 86))
+    lines.append((8, "Privacy (NT2): Metadata only (7 fixed F3 fields). No screenshots, no keystrokes, no full URLs."))
+
+    # Paginate cleanly (A4: 595 x 842 pt)
+    pages_ops: list[str] = []
+    cur_ops: list[str] = []
+    y = 800
+    for font_size, text in lines:
+        step = font_size + 5
+        if y - step < 50:
+            pages_ops.append("\n".join(cur_ops))
+            cur_ops = []
+            y = 800
+        font_ref = "/F2" if font_size >= 12 else "/F1"
+        safe = _pdf_escape(_ascii_safe(text)[:105])
+        cur_ops.append(f"BT {font_ref} {font_size} Tf 42 {y} Td ({safe}) Tj ET")
+        y -= step
+    if cur_ops:
+        pages_ops.append("\n".join(cur_ops))
+
+    # Assemble PDF objects: 1=Catalog, 2=Pages, 3=F1(Courier/Helvetica), 4=F2(Bold), then Page+Content pairs
+    objects: list[bytes] = []
+    page_obj_ids: list[int] = []
+
+    objects.append(b"1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n")
+    objects.append(b"")  # placeholder for Pages (id 2)
+    objects.append(b"3 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Courier >> endobj\n")
+    objects.append(b"4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >> endobj\n")
+
+    next_id = 5
+    for ops in pages_ops:
+        page_id = next_id
+        content_id = next_id + 1
+        next_id += 2
+        page_obj_ids.append(page_id)
+        stream_bytes = ops.encode("latin-1")
+        objects.append(
+            f"{page_id} 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
+            f"/Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents {content_id} 0 R >> endobj\n".encode("ascii")
+        )
+        objects.append(
+            f"{content_id} 0 obj << /Length {len(stream_bytes)} >> stream\n".encode("ascii")
+            + stream_bytes
+            + b"\nendstream endobj\n"
+        )
+
+    kids = " ".join(f"{pid} 0 R" for pid in page_obj_ids)
+    objects[1] = f"2 0 obj << /Type /Pages /Kids [{kids}] /Count {len(page_obj_ids)} >> endobj\n".encode("ascii")
+
+    out = bytearray(b"%PDF-1.4\n")
+    offsets: list[int] = [0]
+    for obj in objects:
+        offsets.append(len(out))
+        out.extend(obj)
+
+    xref_pos = len(out)
+    out.extend(f"xref\n0 {len(objects) + 1}\n".encode("ascii"))
+    out.extend(b"0000000000 65535 f \n")
+    for off in offsets[1:]:
+        out.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    out.extend(
+        f"trailer << /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("ascii")
+    )
+    return bytes(out)
 
 
 @router.get("/reports/children/{child_id}")
@@ -54,6 +235,28 @@ def get_child_report(
         .order_by(EventRecord.ts.desc())
     ).all()
 
+    # Initialize timeline buckets (24 hours for day, 7 days for week)
+    timeline_buckets: dict[str, dict[str, Any]] = {}
+    if range_type == "day":
+        for hr in range(24):
+            key = f"{hr:02d}"
+            timeline_buckets[key] = {
+                "key": key,
+                "label": f"{hr:02d}h",
+                "duration_sec": 0,
+                "blocked_count": 0,
+            }
+    else:
+        for offset in range(7):
+            d = start_day + timedelta(days=offset)
+            key = d.isoformat()
+            timeline_buckets[key] = {
+                "key": key,
+                "label": f"{VI_WEEKDAYS[d.weekday()]} {d.strftime('%d/%m')}",
+                "duration_sec": 0,
+                "blocked_count": 0,
+            }
+
     total_active_sec = 0
     app_stats: dict[str, dict[str, int]] = defaultdict(lambda: {"duration_sec": 0, "count": 0})
     domain_stats: dict[str, dict[str, int]] = defaultdict(lambda: {"query_count": 0, "blocked_count": 0})
@@ -62,12 +265,19 @@ def get_child_report(
     recent_blocks: list[dict] = []
 
     for ev in events:
+        bucket_key = f"{ev.ts.hour:02d}" if range_type == "day" else ev.ts.date().isoformat()
+        bucket = timeline_buckets.get(bucket_key)
+
         if ev.event_type in ("app_start", "app_stop"):
             total_active_sec += ev.duration_sec
             app_stats[ev.subject]["duration_sec"] += ev.duration_sec
             app_stats[ev.subject]["count"] += 1
+            if bucket is not None:
+                bucket["duration_sec"] += ev.duration_sec
         elif ev.event_type == "blocked_app":
             blocked_app_count += 1
+            if bucket is not None:
+                bucket["blocked_count"] += 1
             if len(recent_blocks) < 20:
                 recent_blocks.append(
                     {
@@ -82,6 +292,8 @@ def get_child_report(
         elif ev.event_type == "blocked_domain":
             blocked_domain_count += 1
             domain_stats[ev.subject]["blocked_count"] += 1
+            if bucket is not None:
+                bucket["blocked_count"] += 1
             if len(recent_blocks) < 20:
                 recent_blocks.append(
                     {
@@ -91,6 +303,17 @@ def get_child_report(
                         "device_id": ev.device_id,
                     }
                 )
+
+    timeline = [
+        {
+            "key": b["key"],
+            "label": b["label"],
+            "duration_sec": b["duration_sec"],
+            "minutes": round(b["duration_sec"] / 60.0, 1),
+            "blocked_count": b["blocked_count"],
+        }
+        for b in timeline_buckets.values()
+    ]
 
     top_apps = sorted(
         (
@@ -118,7 +341,6 @@ def get_child_report(
         key=lambda x: (-x["total_count"], -x["blocked_count"], x["domain"]),
     )[:10]
 
-    # Requests summary within selected date range
     req_rows = db.scalars(
         select(ChildRequest).where(
             ChildRequest.child_id == child.id,
@@ -141,6 +363,7 @@ def get_child_report(
         "child_id": child.id,
         "child_name": child.name,
         "range": range_type,
+        "timeline_unit": "hour" if range_type == "day" else "day",
         "from_date": start_day.isoformat(),
         "to_date": end_day.isoformat(),
         "total_active_sec": total_active_sec,
@@ -151,12 +374,46 @@ def get_child_report(
             "domain": blocked_domain_count,
             "total": blocked_app_count + blocked_domain_count,
         },
+        "timeline": timeline,
         "top_apps": top_apps,
         "top_domains": top_domains,
         "recent_blocks": recent_blocks,
         "requests_summary": requests_summary,
         "data_collection_notice": DATA_COLLECTION_NOTICE,
     }
+
+
+@router.get("/reports/children/{child_id}/export")
+def export_child_report(
+    child_id: str,
+    export_format: Literal["csv", "pdf"] = Query(default="csv", alias="format"),
+    range_type: Literal["day", "week"] = Query(default="week", alias="range"),
+    target_date: str | None = Query(default=None, alias="date"),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+):
+    """Export daily/weekly report as CSV (UTF-8 BOM) or PDF (F3 bonus)."""
+    report = get_child_report(
+        child_id=child_id,
+        range_type=range_type,
+        target_date=target_date,
+        auth=auth,
+        db=db,
+    )
+    filename = f"report_{child_id}_{range_type}_{report['to_date']}.{export_format}"
+    if export_format == "csv":
+        content = _build_report_csv(report)
+        return Response(
+            content=content,
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+    content = _build_report_pdf(report)
+    return Response(
+        content=content,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.get("/children/{child_id}/audit-logs")

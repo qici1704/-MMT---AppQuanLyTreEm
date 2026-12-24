@@ -17,9 +17,12 @@ class Settings(BaseSettings):
     cookie_secure: bool = False  # Set True when running behind HTTPS TLS 1.2+
     session_ttl_hours: int = 12
 
-    # Brute-force protection (F5)
+    # Brute-force & Password policy (F5)
+    min_password_length: int = 10
     max_failed_logins: int = 5
     lockout_minutes: int = 15
+    login_ip_max_attempts: int = 10
+    login_ip_window_seconds: int = 900  # 15 minutes
 
     # Enroll & Device token settings (4.3, F4, F5)
     enroll_code_length: int = 8

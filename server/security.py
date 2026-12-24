@@ -22,6 +22,14 @@ def hash_password(password: str) -> str:
     return _password_hasher.hash(password)
 
 
+def validate_password_policy(password: str) -> None:
+    """Enforce F5 minimum password length (>= 10 characters)."""
+    if len(password) < settings.min_password_length:
+        raise ValueError(
+            f"Mật khẩu phải có tối thiểu {settings.min_password_length} ký tự (yêu cầu F5)."
+        )
+
+
 def verify_password(password_hash: str, password: str) -> bool:
     try:
         return _password_hasher.verify(password_hash, password)

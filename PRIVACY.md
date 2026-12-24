@@ -16,17 +16,21 @@ Tài liệu này mô tả nguyên tắc thu thập, sử dụng, lưu trữ, b�
 - Máy chủ ghi nhận mốc thời gian đồng ý (`consent_recorded_at`), ghi chú đồng ý (`consent_note`) vào bảng `enroll_codes` / `devices` và lưu vết trong bảng `audit_logs`.
 
 ### 3. Nguyên tắc tối thiểu hóa dữ liệu (Data Minimization — NT2, F3)
-Hệ thống **chỉ thu thập siêu dữ liệu tối thiểu** theo đúng lược đồ cố định gồm **7 trường** cho mỗi sự kiện (`POST /api/v1/events`, cấu hình `extra="forbid"` tại tầng xác thực Pydantic):
+Hệ thống **chỉ thu thập siêu dữ liệu tối thiểu** theo đúng lược đồ cố định gồm **7 trường** cho mỗi sự kiện (`POST /api/v1/events`, cấu hình `extra="forbid"` tại tầng xác thực Pydantic). Bảng dưới đây trình bày đầy đủ **trường dữ liệu ↔ mục đích ↔ thời hạn lưu ↔ ai xem được**:
 
-| Trường | Kiểu | Mô tả |
-|---|---|---|
-| `ts` | ISO-8601 UTC | Thời điểm xảy ra sự kiện |
-| `device_id` | Chuỗi | Định danh thiết bị Windows đã ghép |
-| `child_id` | Chuỗi | Định danh hồ sơ trẻ |
-| `type` | Enum cố định | Một trong 9 loại: `app_start`, `app_stop`, `domain_query`, `blocked_app`, `blocked_domain`, `quota_warning`, `locked`, `unlock_request`, `override_granted` |
-| `subject` | Chuỗi | Tên tiến trình (vd `notepad.exe`) hoặc **tên miền cấp hai** (vd `example.com`) |
-| `duration_sec` | Số nguyên | Thời lượng sử dụng tính bằng giây (`>= 0`) |
-| `policy_id` | Chuỗi | Mã chính sách đang áp dụng |
+| Trường dữ liệu | Mục đích sử dụng | Thời hạn lưu | Ai xem được |
+|---|---|---|---|
+| `events.ts` (ISO-8601 UTC) | Thống kê thời lượng theo giờ trong ngày / theo ngày trong tuần và đối chiếu đồng bộ | Tự động xóa sau **90 ngày** (hoặc xóa ngay khi phụ huynh yêu cầu) | Phụ huynh sở hữu (`parent`), chính trẻ đó (`child-view`), quản trị (`admin`) |
+| `events.device_id` | Xác định thiết bị Windows phát sinh sự kiện (hỗ trợ 1 trẻ nhiều máy) | Tự động xóa sau **90 ngày** (hoặc xóa ngay khi phụ huynh yêu cầu) | Phụ huynh sở hữu (`parent`), chính trẻ đó (`child-view`), quản trị (`admin`) |
+| `events.child_id` | Gắn sự kiện vào đúng hồ sơ trẻ để tổng hợp báo cáo ngày/tuần | Tự động xóa sau **90 ngày** (hoặc xóa ngay khi phụ huynh yêu cầu) | Phụ huynh sở hữu (`parent`), chính trẻ đó (`child-view`), quản trị (`admin`) |
+| `events.type` (9 giá trị enum cố định) | Phân loại sự kiện (`app_start`, `app_stop`, `domain_query`, `blocked_app`, `blocked_domain`, `quota_warning`, `locked`, `unlock_request`, `override_granted`) | Tự động xóa sau **90 ngày** (hoặc xóa ngay khi phụ huynh yêu cầu) | Phụ huynh sở hữu (`parent`), chính trẻ đó (`child-view`), quản trị (`admin`) |
+| `events.subject` (tên tiến trình hoặc tên miền cấp hai) | Tổng hợp Top 10 ứng dụng, Top 10 tên miền và hiển thị danh sách chặn gần nhất | Tự động xóa sau **90 ngày** (hoặc xóa ngay khi phụ huynh yêu cầu) | Phụ huynh sở hữu (`parent`), chính trẻ đó (`child-view`), quản trị (`admin`) |
+| `events.duration_sec` | Cộng dồn tổng thời gian sử dụng thực để so sánh với hạn mức quota | Tự động xóa sau **90 ngày** (hoặc xóa ngay khi phụ huynh yêu cầu) | Phụ huynh sở hữu (`parent`), chính trẻ đó (`child-view`), quản trị (`admin`) |
+| `events.policy_id` | Đối chiếu sự kiện phát sinh dưới phiên bản chính sách nào | Tự động xóa sau **90 ngày** (hoặc xóa ngay khi phụ huynh yêu cầu) | Phụ huynh sở hữu (`parent`), chính trẻ đó (`child-view`), quản trị (`admin`) |
+| `children` (`name`, `age_group`) | Quản lý hồ sơ trẻ và chọn bộ luật mặc định phù hợp độ tuổi (6–11 / 12–15 / 16–17) | Trong suốt thời gian sử dụng cho đến khi phụ huynh xóa hồ sơ | Phụ huynh sở hữu (`parent`), chính trẻ đó (`child-view`), quản trị (`admin`) |
+| `devices` (`device_name`, `os_version`, `consent_recorded_at`, `hmac_secret_enc`) | Định danh thiết bị Windows, lưu chứng cứ đồng ý NĐ 13/2023 và ký xác thực chính sách (mã hóa AES-256-GCM) | Đến khi phụ huynh thu hồi/gỡ thiết bị | Phụ huynh sở hữu (`parent`), quản trị (`admin`); `hmac_secret_enc` không bao giờ trả ra giao diện |
+| `child_requests` (`type`, `subject`, `message`, `parent_reply`) | Cho phép trẻ gửi yêu cầu xin thêm giờ / báo chặn nhầm và nhận phản hồi từ phụ huynh (NT3) | Đến khi phụ huynh xóa dữ liệu của trẻ (`DELETE /children/{id}/data`) | Phụ huynh sở hữu (`parent`), chính trẻ đó (`child-view`), quản trị (`admin`) |
+| `audit_logs` (`actor`, `action`, `timestamp`, `ip_address`, `old/new`) | Đảm bảo minh bạch mọi lần thay đổi luật, phát lệnh khẩn và xóa dữ liệu (NT5) | Lưu phục vụ đối chiếu kiểm toán trong vòng đời hồ sơ | Phụ huynh sở hữu (`parent`), chính trẻ đó (`child-view`), quản trị (`admin`) |
 
 **Cam kết KHÔNG thu thập:**
 - **KHÔNG** chụp ảnh màn hình hoặc quay video màn hình.

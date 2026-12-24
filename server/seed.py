@@ -14,7 +14,7 @@ from server.models import Child, Policy, User, build_default_policy_content, utc
 from server.security import hash_password
 
 DEMO_ACCOUNTS = [
-    ("usr_admin", "admin", "Admin@123", "admin"),
+    ("usr_admin", "admin", "Admin@12345", "admin"),
     ("usr_parent1", "parent1", "Parent1@123", "parent"),
     ("usr_parent2", "parent2", "Parent2@123", "parent"),
     ("usr_child1", "child1", "Child1@123", "child-view"),
@@ -71,7 +71,7 @@ def seed() -> None:
 
         db.commit()
         print("Seed demo thành công!")
-        print("  admin   / Admin@123   (admin)")
+        print("  admin   / Admin@12345 (admin)")
         print("  parent1 / Parent1@123 (parent -> Bé An [ch_01])")
         print("  parent2 / Parent2@123 (parent -> Bé Bình [ch_02])")
         print("  child1  / Child1@123  (child-view -> ch_01)")

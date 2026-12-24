@@ -38,6 +38,7 @@ from server.routers.data_retention import delete_child_data, get_data_deletion_s
 from server.routers.policy import build_policy_payload, get_or_create_policy
 from server.routers.reports import get_child_report
 from server.routers.requests import DecisionRequest, resolve_child_request
+from server.rate_limit import login_ip_limiter
 from server.security import generate_enroll_code, generate_token, hash_password, verify_password
 from server.ws_manager import ws_manager
 
@@ -269,6 +270,17 @@ def login_submit(
 ):
     now = utcnow()
     ip = get_client_ip(request)
+
+    ip_blocked, ip_retry = login_ip_limiter.check_blocked(ip)
+    if ip_blocked:
+        return templates.TemplateResponse(
+            request,
+            "login.html",
+            {"error": f"Địa chỉ IP này đã vượt quá giới hạn đăng nhập sai. Vui lòng thử lại sau {ip_retry} giây."},
+            status_code=429,
+            headers={"Retry-After": str(ip_retry)},
+        )
+
     user = db.scalar(select(User).where(User.username == username.strip()))
 
     if user is not None and user.locked_until is not None and user.locked_until > now:
@@ -278,9 +290,20 @@ def login_submit(
             "login.html",
             {"error": f"Tài khoản đang bị tạm khóa do nhập sai 5 lần. Thử lại sau {retry} giây."},
             status_code=429,
+            headers={"Retry-After": str(retry)},
         )
 
     if user is None or not verify_password(user.password_hash, password):
+        ip_count, ip_retry_after = login_ip_limiter.record_failure(ip)
+        if ip_retry_after > 0:
+            record_audit(
+                db,
+                action="ip_rate_limited",
+                actor_username=username.strip() or "unknown",
+                actor_role="anonymous",
+                ip_address=ip,
+                new_value={"failed_attempts_from_ip": ip_count, "retry_after": ip_retry_after},
+            )
         if user is not None:
             user.failed_attempts += 1
             if user.failed_attempts >= settings.max_failed_logins:
@@ -294,7 +317,7 @@ def login_submit(
                     ip_address=ip,
                     new_value={"failed_attempts": user.failed_attempts},
                 )
-            db.commit()
+        db.commit()
         return templates.TemplateResponse(
             request,
             "login.html",
@@ -410,7 +433,12 @@ def dashboard_create_child(
 
     child_user_id = None
     cu = child_username.strip()
-    if cu and child_password:
+    if cu or child_password:
+        if not cu or len(child_password) < settings.min_password_length:
+            return HTMLResponse(
+                f"Mật khẩu tài khoản trẻ phải có tối thiểu {settings.min_password_length} ký tự (yêu cầu F5).",
+                status_code=400,
+            )
         if db.scalar(select(User).where(User.username == cu)) is None:
             child_user = User(
                 id=f"usr_{uuid.uuid4().hex[:12]}",
