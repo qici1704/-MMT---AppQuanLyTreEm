@@ -11,6 +11,7 @@ from server.db import get_db
 from server.deps import AuthContext, get_auth_context, get_client_ip, verify_csrf
 from server.errors import APIError
 from server.models import Child, User, UserSession, format_utc, utcnow
+from server.rate_limit import login_ip_limiter
 from server.security import generate_token, verify_password
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
@@ -43,6 +44,17 @@ def login(
 ):
     now = utcnow()
     ip = get_client_ip(request)
+
+    # IP-based login rate limiting (F5)
+    ip_blocked, ip_retry = login_ip_limiter.check_blocked(ip)
+    if ip_blocked:
+        raise APIError(
+            429,
+            "rate_limited",
+            "Địa chỉ IP này đã vượt quá giới hạn số lần đăng nhập sai. Vui lòng thử lại sau.",
+            headers={"Retry-After": str(ip_retry)},
+        )
+
     user = db.scalar(select(User).where(User.username == body.username.strip()))
 
     if user is not None and user.locked_until is not None and user.locked_until > now:
@@ -55,6 +67,16 @@ def login(
         )
 
     if user is None or not verify_password(user.password_hash, body.password):
+        ip_count, ip_retry_after = login_ip_limiter.record_failure(ip)
+        if ip_retry_after > 0:
+            record_audit(
+                db,
+                action="ip_rate_limited",
+                actor_username=body.username.strip() or "unknown",
+                actor_role="anonymous",
+                ip_address=ip,
+                new_value={"failed_attempts_from_ip": ip_count, "retry_after": ip_retry_after},
+            )
         if user is not None:
             user.failed_attempts += 1
             if user.failed_attempts >= settings.max_failed_logins:
@@ -68,7 +90,7 @@ def login(
                     ip_address=ip,
                     new_value={"failed_attempts": user.failed_attempts, "locked_until": format_utc(user.locked_until)},
                 )
-            db.commit()
+        db.commit()
         raise APIError(401, "invalid_credentials", "Tên đăng nhập hoặc mật khẩu không đúng.")
 
     user.failed_attempts = 0

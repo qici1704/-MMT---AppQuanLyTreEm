@@ -27,7 +27,7 @@ class CreateChildRequest(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     age_group: Literal["6-11", "12-15", "16-17"] = "6-11"
     child_username: str | None = Field(default=None, min_length=3, max_length=64)
-    child_password: str | None = Field(default=None, min_length=6, max_length=128)
+    child_password: str | None = Field(default=None, min_length=10, max_length=128)
 
 
 def _serialize_child(child: Child) -> dict:

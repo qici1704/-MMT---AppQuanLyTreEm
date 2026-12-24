@@ -23,6 +23,7 @@ from server.models import (
     format_utc,
     utcnow,
 )
+from server.rate_limit import login_ip_limiter
 from server.routers.data_retention import purge_expired_data
 from server.security import compute_policy_hmac, hash_password
 from server.tls_gen import generate_self_signed_cert
@@ -30,6 +31,7 @@ from server.tls_gen import generate_self_signed_cert
 
 @pytest.fixture()
 def db_session(tmp_path: Path) -> Generator[Session, None, None]:
+    login_ip_limiter.reset()
     db_file = tmp_path / "server_part1_ext.db"
     eng = create_db_engine(f"sqlite:///{db_file.as_posix()}")
     Base.metadata.create_all(bind=eng)
@@ -40,7 +42,7 @@ def db_session(tmp_path: Path) -> Generator[Session, None, None]:
         now = utcnow()
         db.add_all(
             [
-                User(id="usr_admin", username="admin", password_hash=hash_password("Admin@123"), role="admin"),
+                User(id="usr_admin", username="admin", password_hash=hash_password("Admin@12345"), role="admin"),
                 User(id="usr_parent1", username="parent1", password_hash=hash_password("Parent1@123"), role="parent"),
                 User(id="usr_parent2", username="parent2", password_hash=hash_password("Parent2@123"), role="parent"),
                 User(id="usr_child1", username="child1", password_hash=hash_password("Child1@123"), role="child-view"),
@@ -512,3 +514,128 @@ def test_tls_self_signed_cert_generator(tmp_path: Path):
     assert key_path.is_file()
     assert len(sha256_hex) == 64
     assert all(c in "0123456789abcdef" for c in sha256_hex)
+
+
+def test_password_min_length_and_ip_rate_limit(client: TestClient):
+    # 1. Password shorter than 10 chars rejected when creating child account (F5)
+    p1 = _login(client, "parent1", "Parent1@123")
+    csrf = {"X-CSRF-Token": p1["csrf_token"]}
+    weak = client.post(
+        "/api/v1/children",
+        json={"name": "Bé Tí", "age_group": "6-11", "child_username": "beti_view", "child_password": "Short@123"},
+        headers=csrf,
+    )
+    assert weak.status_code == 400
+    assert weak.json()["code"] == "invalid_payload"
+
+    strong = client.post(
+        "/api/v1/children",
+        json={"name": "Bé Tí", "age_group": "6-11", "child_username": "beti_view", "child_password": "StrongPass@10"},
+        headers=csrf,
+    )
+    assert strong.status_code == 201
+
+    # 2. IP rate limit triggers after 10 failed logins across different usernames from same IP
+    client.cookies.clear()
+    attacker_hdr = {"X-Forwarded-For": "203.0.113.55"}
+    for i in range(10):
+        r = client.post(
+            "/api/v1/auth/login",
+            json={"username": f"nonexistent_{i}", "password": "WrongPassword123"},
+            headers=attacker_hdr,
+        )
+        assert r.status_code == 401
+
+    # 11th request from same IP blocked with 429 even with valid credentials
+    blocked = client.post(
+        "/api/v1/auth/login",
+        json={"username": "parent1", "password": "Parent1@123"},
+        headers=attacker_hdr,
+    )
+    assert blocked.status_code == 429
+    assert blocked.json()["code"] == "rate_limited"
+    assert int(blocked.headers["Retry-After"]) > 0
+
+    # Different IP is unaffected and can log in cleanly
+    other_ip = client.post(
+        "/api/v1/auth/login",
+        json={"username": "parent1", "password": "Parent1@123"},
+        headers={"X-Forwarded-For": "203.0.113.99"},
+    )
+    assert other_ip.status_code == 200
+
+
+def test_report_timeline_and_csv_pdf_export(client: TestClient):
+    p1 = _login(client, "parent1", "Parent1@123")
+    dev = _enroll_device(client, p1["csrf_token"])
+    bearer = {"Authorization": f"Bearer {dev['access_token']}"}
+    now_dt = utcnow()
+    today_str = now_dt.date().isoformat()
+
+    assert client.post(
+        "/api/v1/events",
+        json={
+            "idempotency_key": "batch-timeline-1",
+            "events": [
+                {
+                    "ts": format_utc(now_dt),
+                    "device_id": dev["device_id"],
+                    "child_id": "ch_01",
+                    "type": "app_stop",
+                    "subject": "chrome.exe",
+                    "duration_sec": 1200,
+                    "policy_id": "pol_01",
+                },
+                {
+                    "ts": format_utc(now_dt),
+                    "device_id": dev["device_id"],
+                    "child_id": "ch_01",
+                    "type": "blocked_domain",
+                    "subject": "example-social.test",
+                    "duration_sec": 0,
+                    "policy_id": "pol_01",
+                },
+            ],
+        },
+        headers=bearer,
+    ).status_code == 200
+
+    # Day timeline: 24 hourly slots
+    day_rep = client.get(f"/api/v1/reports/children/ch_01?range=day&date={today_str}").json()
+    assert day_rep["timeline_unit"] == "hour"
+    assert len(day_rep["timeline"]) == 24
+    hour_slot = day_rep["timeline"][now_dt.hour]
+    assert hour_slot["duration_sec"] == 1200
+    assert hour_slot["minutes"] == 20.0
+    assert hour_slot["blocked_count"] == 1
+
+    # Week timeline: 7 daily slots
+    week_rep = client.get(f"/api/v1/reports/children/ch_01?range=week&date={today_str}").json()
+    assert week_rep["timeline_unit"] == "day"
+    assert len(week_rep["timeline"]) == 7
+    assert week_rep["timeline"][-1]["key"] == today_str
+    assert week_rep["timeline"][-1]["minutes"] == 20.0
+
+    # Export CSV (UTF-8 BOM) & PDF (valid %PDF-1.4)
+    csv_resp = client.get(f"/api/v1/reports/children/ch_01/export?format=csv&range=week&date={today_str}")
+    assert csv_resp.status_code == 200
+    assert "text/csv" in csv_resp.headers["content-type"]
+    assert csv_resp.content.startswith(b"\xef\xbb\xbf")
+    csv_text = csv_resp.content.decode("utf-8-sig")
+    assert "chrome.exe" in csv_text
+    assert "example-social.test" in csv_text
+
+    pdf_resp = client.get(f"/api/v1/reports/children/ch_01/export?format=pdf&range=week&date={today_str}")
+    assert pdf_resp.status_code == 200
+    assert "application/pdf" in pdf_resp.headers["content-type"]
+    assert pdf_resp.content.startswith(b"%PDF-1.4")
+    assert b"%%EOF" in pdf_resp.content
+
+    # child1 can also export own report; parent2 gets 404
+    client.cookies.clear()
+    _login(client, "child1", "Child1@123")
+    assert client.get(f"/api/v1/reports/children/ch_01/export?format=csv&range=week&date={today_str}").status_code == 200
+
+    client.cookies.clear()
+    _login(client, "parent2", "Parent2@123")
+    assert client.get(f"/api/v1/reports/children/ch_01/export?format=csv&range=week&date={today_str}").status_code == 404

@@ -14,11 +14,13 @@ from sqlalchemy.orm import Session, sessionmaker
 from server.db import Base, create_db_engine, get_db
 from server.main import create_app
 from server.models import Child, Policy, User, build_default_policy_content, format_utc, utcnow
+from server.rate_limit import login_ip_limiter
 from server.security import hash_password
 
 
 @pytest.fixture()
 def db_session(tmp_path: Path) -> Generator[Session, None, None]:
+    login_ip_limiter.reset()
     db_file = tmp_path / "dashboard_test.db"
     eng = create_db_engine(f"sqlite:///{db_file.as_posix()}")
     Base.metadata.create_all(bind=eng)
@@ -245,6 +247,9 @@ def test_dashboard_full_parent_htmx_flow(client: TestClient):
     r_rep = client.get("/dashboard/children/ch_01/report-partial?range=week")
     assert r_rep.status_code == 200
     assert "example-social.test" in r_rep.text
+    assert "chart-bars" in r_rep.text
+    assert "format=csv" in r_rep.text
+    assert "format=pdf" in r_rep.text
 
     r_wipe = client.post(
         "/dashboard/children/ch_01/wipe-data",
