@@ -142,6 +142,14 @@ if ($LASTEXITCODE -ne 0) {
 }
 Write-Host "Da dat ACL cho $DataDir (chi SYSTEM & Administrators)."
 
+# Khoa ACL thu muc ma nguon & .venv (Users chi doc/thuc thi de chay Tray, chong LPE len SYSTEM)
+& icacls $RepoRoot /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX" | Out-Null
+if ($LASTEXITCODE -ne 0) {
+    Write-Warning "Khong the khoa ACL cho $RepoRoot (kiem tra quyen thu muc thu cong)."
+} else {
+    Write-Host "Da dat ACL cho $RepoRoot (Users chi doc/thuc thi, SYSTEM & Administrators toan quyen)."
+}
+
 # 3. Ghep doi truoc khi khoi dong service neu co -EnrollCode
 if (-not [string]::IsNullOrWhiteSpace($EnrollCode)) {
     Write-Host "Dang ghep doi thiet bi voi ma $EnrollCode..."
@@ -174,11 +182,12 @@ if ($LASTEXITCODE -ne 0) {
 $svcRegPath = "HKLM:\SYSTEM\CurrentControlSet\Services\$ServiceName"
 New-ItemProperty -Path $svcRegPath -Name "Environment" -PropertyType MultiString -Value @("OGK_DATA_DIR=$DataDir") -Force | Out-Null
 
-# Cau hinh Service Recovery Options (tu khoi dong lai sau 5000ms)
+# Cau hinh Service Recovery Options (tu khoi dong lai sau 5000ms, bao gom ca exit code != 0)
 & sc.exe failure $ServiceName reset= 86400 actions= restart/5000/restart/5000/restart/5000 | Out-Null
 if ($LASTEXITCODE -ne 0) {
     throw "Khong the cau hinh Service Recovery Options cho $ServiceName."
 }
+& sc.exe failureflag $ServiceName 1 | Out-Null
 
 # 5. Dang ky tu chay Tray UI bang pythonw.exe (khong mo cua so console) cho moi tai khoan Users
 Unregister-TrayAutostart

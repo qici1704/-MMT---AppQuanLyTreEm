@@ -43,7 +43,8 @@ Get-Service OpenGuardKidsAgent
 - `tests/unit/test_agent_milestone3.py::test_m3_commands_idempotency_lock_unlock_and_wipe_cache`
 - `tests/unit/test_agent_milestone3.py::test_m3_dns_on_event_enqueues_7_fields_and_relaxes_after_7_days_offline`
 - `tests/unit/test_agent_storage.py::test_event_queue_7_fields_batch_and_wipe`
-- `tests/integration/test_agent_server_e2e.py::test_e2e_offline_events_child_requests_and_offline_data_wipe`
+- `tests/integration/test_agent_server_e2e.py::test_e2e_4_offline_event_sync_idempotency_and_child_requests`
+- `tests/integration/test_agent_server_e2e.py::test_e2e_5_offline_data_wipe_no_resurrection`
 
 ---
 

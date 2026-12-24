@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import json
 import ssl
+import threading
 from typing import Any, Callable
 
 import httpcore
@@ -231,6 +232,8 @@ class ApiClient:
             raise ValueError("server_url bắt buộc phải dùng HTTPS (F5)")
 
         pinned = _normalize_fingerprint(config.cert_sha256)
+        if transport is None and not ca_file and not pinned:
+            raise ValueError("cert_sha256 bắt buộc phải cấu hình để ghim chứng chỉ (F5)")
         if pinned and (len(pinned) != 64 or any(c not in "0123456789abcdef" for c in pinned)):
             raise ValueError("cert_sha256 phải là chuỗi 64 ký tự hex hợp lệ")
 
@@ -238,6 +241,7 @@ class ApiClient:
         self.storage = storage
         self.cert_sha256 = pinned
         self._on_revoked = on_revoked
+        self._refresh_lock = threading.Lock()
 
         if transport is None:
             ssl_ctx = build_ssl_context(cert_sha256=pinned, ca_file=ca_file)
@@ -374,23 +378,24 @@ class ApiClient:
         return data
 
     def refresh_token(self) -> dict[str, Any]:
-        state = self.storage.get_device_state()
-        if state is None:
-            raise ApiClientError("Thiết bị chưa được ghép đôi")
-        if state["revoked"] or not state["refresh_token"]:
-            raise DeviceRevokedError("Không thể làm mới token cho thiết bị đã thu hồi")
+        with self._refresh_lock:
+            state = self.storage.get_device_state()
+            if state is None:
+                raise ApiClientError("Thiết bị chưa được ghép đôi")
+            if state["revoked"] or not state["refresh_token"]:
+                raise DeviceRevokedError("Không thể làm mới token cho thiết bị đã thu hồi")
 
-        data = self._request(
-            "POST",
-            "/auth/refresh",
-            auth=False,
-            json_body={
-                "device_id": state["device_id"],
-                "refresh_token": state["refresh_token"],
-            },
-        )
-        self.storage.update_tokens(data["access_token"], data["refresh_token"])
-        return data
+            data = self._request(
+                "POST",
+                "/auth/refresh",
+                auth=False,
+                json_body={
+                    "device_id": state["device_id"],
+                    "refresh_token": state["refresh_token"],
+                },
+            )
+            self.storage.update_tokens(data["access_token"], data["refresh_token"])
+            return data
 
     def heartbeat(
         self,

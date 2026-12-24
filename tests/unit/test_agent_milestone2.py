@@ -513,7 +513,118 @@ def test_m2_app_blocker_name_match_cooldown_and_runner_reports_tamper(tmp_path: 
         mono += 10.0
         server_now += timedelta(seconds=10)
         runner.enforce_once(now=mono)
+        assert sent_heartbeats[-1]["clock_tamper_detected"] is True
         runner.sync_once()
         assert sent_heartbeats[-1]["clock_tamper_detected"] is True
         assert tracker.clock_tamper_detected is False
+
+
+def test_m2_security_hardening_sleep_cap_reboot_floor_allowlist_and_ipc(tmp_path: Path):
+    from agent.service.api_client import ApiClient
+    from agent.service.ipc_server import IpcServer
+    from agent.service.time_tracker import TimeStatus
+
+    # 1. Empty cert_sha256 bị từ chối (F5)
+    with AgentStorage(tmp_path / "pin.db") as store:
+        cfg_empty = AgentConfig(
+            data_dir=tmp_path,
+            db_path=tmp_path / "pin.db",
+            server_url="https://127.0.0.1:8443/api/v1",
+            cert_sha256="",
+        )
+        with pytest.raises(ValueError):
+            ApiClient(cfg_empty, store)
+
+    # 2. IPC từ chối tray_alive từ client không tin cậy
+    srv = IpcServer()
+    resp = srv._handle_message('{"op": "tray_alive", "idle_sec": 99999}', trusted_tray=False)
+    assert resp == {"ok": False, "error": "untrusted_client"}
+
+    # 3. Sleep/Hibernate dt_mono jump bị bỏ qua & reboot lùi đồng hồ dưới last_sync_at bị bắt
+    mono = 100.0
+    wall = datetime(2026, 12, 13, 12, 0, 0, tzinfo=timezone.utc)  # lùi 1 ngày so với last_sync_at
+    with AgentStorage(tmp_path / "clock.db") as store:
+        policy = _sample_policy(weekday_minutes=60, weekend_minutes=60)
+        _enroll_and_save_policy(store, policy, "2026-12-14T12:00:00Z")
+        tracker = TimeTracker(
+            store,
+            monotonic_fn=lambda: mono,
+            wall_clock_fn=lambda: wall,
+            idle_sec_fn=lambda: 0.0,
+            session_locked_fn=lambda: False,
+            local_tz=timezone.utc,
+            max_tick_sec=10.0,
+        )
+        assert tracker.clock_tamper_detected is True
+        assert tracker.current_logical_date() == "2026-12-14"
+
+        # Giả lập máy ngủ 2 giờ (dt_mono = 7200s > max_tick_sec=10s) -> không cộng oan vào quota
+        mono += 7200.0
+        st = tracker.tick(policy)
+        assert st.quota_used_sec == 0
+
+    # 4. Allowlist: rule có cả name + sha256 bắt buộc khớp CẢ HAI; tiến trình Tray luôn được bảo vệ
+    fake_game = tmp_path / "word.exe"
+    fake_game.write_bytes(b"not-real-word")
+
+    class _ProcWithCmd(_FakeProc):
+        def __init__(self, pid: int, name: str, exe: str | None, cmd: list[str]) -> None:
+            super().__init__(pid=pid, name=name, exe=exe)
+            self._cmd = cmd
+
+        def cmdline(self) -> list[str]:
+            return self._cmd
+
+    spoofed = _ProcWithCmd(2001, "word.exe", str(fake_game), ["word.exe"])
+    tray_proc = _ProcWithCmd(2002, "pythonw.exe", None, ["pythonw.exe", "-m", "agent.tray.tray_app"])
+    with AgentStorage(tmp_path / "allow.db") as store:
+        policy = _sample_policy(
+            apps={
+                "mode": "allowlist",
+                "rules": [
+                    {"name": "word.exe", "sha256": "f" * 64, "action": "allow", "reason": ""},
+                ],
+            }
+        )
+        blocker = AppBlocker(
+            store,
+            lambda _n: None,
+            process_iter_fn=lambda _a: [spoofed, tray_proc],
+        )
+        blocked = blocker.scan_and_enforce(policy, "dev_1", "ch_1")
+        assert [b["subject"] for b in blocked] == ["word.exe"]
+        assert spoofed.terminated is True
+        assert tray_proc.terminated is False
+
+    # 5. LockManager.unlock_override giữ mở khóa không bị khóa lại ngay sau 1 giây
+    t_mono = 50.0
+    lock_calls = 0
+
+    def _lock() -> bool:
+        nonlocal lock_calls
+        lock_calls += 1
+        return True
+
+    with AgentStorage(tmp_path / "lock.db") as store:
+        lm = LockManager(store, lambda _n: None, lock_fn=_lock, monotonic_fn=lambda: t_mono)
+        lm.unlock_override(grace_sec=300.0)
+        outside_status = TimeStatus(
+            logical_date="2026-12-14",
+            quota_limit_sec=3600,
+            quota_used_sec=0,
+            remaining_sec=3600,
+            in_schedule=False,
+            quota_exceeded=False,
+            must_lock=True,
+            lock_reason="outside_schedule",
+            is_idle=False,
+            is_session_locked=False,
+            clock_tamper_detected=False,
+        )
+        t_mono = 55.0
+        assert lm.evaluate(outside_status, _sample_policy(), "dev_1", "ch_1") is False
+        assert lock_calls == 0
+        t_mono = 400.0
+        assert lm.evaluate(outside_status, _sample_policy(), "dev_1", "ch_1") is True
+        assert lock_calls == 1
 
