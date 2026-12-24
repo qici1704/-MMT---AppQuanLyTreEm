@@ -520,3 +520,118 @@ def test_m3_dns_on_event_enqueues_7_fields_and_relaxes_after_7_days_offline(tmp_
         assert runner.agent_state == "offline_expired"
         assert dns_proxy.updates[-1][0]["blocked_domains"] == []
         assert dns_proxy.updates[-1][0]["safe_search"] is False
+
+
+def test_m3_dns_resync_after_offline_recovery_and_dedupe(tmp_path):
+    from agent.service.service import _build_dns_proxy
+    from dashboard.router import CATEGORY_OPTIONS
+
+    cat_map = dict(CATEGORY_OPTIONS)
+    assert "adult_sim" in cat_map
+    assert cat_map["uncategorized"] == "Chưa phân loại"
+
+    cfg = AgentConfig(
+        server_url="https://127.0.0.1:8443/api/v1",
+        cert_sha256="0" * 64,
+        data_dir=tmp_path,
+        db_path=tmp_path / "agent.db",
+        dns_enabled=True,
+        dns_port=0,
+    )
+    built_proxy = _build_dns_proxy(cfg)
+    assert built_proxy is not None
+    assert built_proxy.event_dedupe_sec == 2.0
+
+    policy = _make_policy(3)
+    dns_proxy = _FakeDnsProxy()
+
+    class _SameVersionApi:
+        def __init__(self, store: AgentStorage) -> None:
+            self.store = store
+            self.fetched = 0
+
+        def heartbeat(self, **_kw):
+            self.store.update_last_sync()
+            return {
+                "server_time": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "latest_policy_version": 3,
+                "pending_commands": [],
+            }
+
+        def fetch_policy(self):
+            self.fetched += 1
+            self.store.save_policy(policy, "sig_v3")
+            return policy
+
+        def send_events(self):
+            return None
+
+    with AgentStorage(tmp_path / "agent.db") as store:
+        store.save_enrollment("dev_1", "ch_1", "Be An", "acc", "ref", "sec")
+        store.save_policy(policy, "sig_v3")
+        api = _SameVersionApi(store)
+        runner = AgentRunner(
+            cfg,
+            storage=store,
+            api_client=api,  # type: ignore[arg-type]
+            require_tray=False,
+            enable_ws=False,
+            dns_proxy=dns_proxy,
+            app_blocker=AppBlocker(store, lambda _n: None, process_iter_fn=lambda _a: []),
+            foreground_app_fn=lambda: "",
+        )
+        old_sync = (datetime.now(timezone.utc) - timedelta(days=8)).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        )
+        store.update_last_sync(old_sync)
+        runner.enforce_once(now=10.0)
+        assert runner._dns_relaxed_for_offline is True
+        assert dns_proxy.updates[-1][0]["blocked_domains"] == []
+
+        # Có mạng lại với cùng policy_version=3 -> vẫn phải fetch & re-sync DNS
+        runner.sync_once()
+        assert api.fetched == 1
+        assert runner._dns_relaxed_for_offline is False
+        assert dns_proxy.updates[-1][0]["blocked_domains"] == ["example-social.test"]
+
+
+def test_m3_tracks_foreground_app_start_and_stop(tmp_path):
+    cfg = AgentConfig(
+        server_url="https://127.0.0.1:8443/api/v1",
+        cert_sha256="0" * 64,
+        data_dir=tmp_path,
+        db_path=tmp_path / "agent.db",
+    )
+    policy = _make_policy(1)
+    active_app = ["chrome.exe"]
+
+    with AgentStorage(tmp_path / "agent.db") as store:
+        store.save_enrollment("dev_1", "ch_1", "Be An", "acc", "ref", "sec")
+        store.save_policy(policy, "sig_v1")
+        runner = AgentRunner(
+            cfg,
+            storage=store,
+            require_tray=False,
+            enable_ws=False,
+            time_tracker=TimeTracker(
+                store,
+                idle_sec_fn=lambda: 0.0,
+                session_locked_fn=lambda: False,
+            ),
+            app_blocker=AppBlocker(store, lambda _n: None, process_iter_fn=lambda _a: []),
+            foreground_app_fn=lambda: active_app[0],
+        )
+        runner.enforce_once(now=100.0)
+        active_app[0] = "code.exe"
+        runner.enforce_once(now=125.0)
+        runner._flush_active_app(now=140.0)
+
+        batch = store.peek_event_batch()
+        assert batch is not None
+        events = batch[1]
+        assert [(e["type"], e["subject"], e["duration_sec"]) for e in events] == [
+            ("app_start", "chrome.exe", 0),
+            ("app_stop", "chrome.exe", 25),
+            ("app_start", "code.exe", 0),
+            ("app_stop", "code.exe", 15),
+        ]

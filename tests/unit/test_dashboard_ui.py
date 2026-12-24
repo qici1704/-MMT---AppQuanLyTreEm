@@ -151,7 +151,8 @@ def test_dashboard_full_parent_htmx_flow(client: TestClient):
         assert "Báo cáo &amp; Quyền riêng tư" in r_tab.text
         if tab == "policy":
             assert "Nội dung người lớn" not in r_tab.text
-            assert "Cờ bạc" in r_tab.text
+            assert "Không phù hợp lứa tuổi" in r_tab.text
+            assert "Chưa phân loại" in r_tab.text
 
     r_legacy_data = client.get("/dashboard/data?child_id=ch_01", follow_redirects=False)
     assert r_legacy_data.status_code == 303

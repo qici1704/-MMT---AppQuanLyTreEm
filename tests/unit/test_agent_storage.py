@@ -120,3 +120,40 @@ def test_command_idempotency(tmp_path):
         assert store.mark_command_applied("cmd_1", "add_time") is True
         assert store.mark_command_applied("cmd_1", "add_time") is False
         assert store.is_command_applied("cmd_1") is True
+
+
+def test_storage_thread_safety_with_lock(tmp_path):
+    import threading
+
+    errors: list[Exception] = []
+    with AgentStorage(tmp_path / "agent.db") as store:
+        store.save_enrollment("dev_1", "ch_1", "Be An", "acc", "ref", "sec")
+
+        def worker(idx: int) -> None:
+            try:
+                for i in range(25):
+                    store.enqueue_event(
+                        {
+                            "ts": "2026-12-24T08:00:00Z",
+                            "device_id": "dev_1",
+                            "child_id": "ch_1",
+                            "type": "domain_query",
+                            "subject": f"t{idx}-{i}.example",
+                            "duration_sec": 0,
+                            "policy_id": "pol_1",
+                        }
+                    )
+                    store.add_quota_used(1, "2026-12-24")
+                    store.get_device_state()
+            except Exception as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker, args=(t,)) for t in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+        assert not errors
+        assert store.count_events() == 100
+        assert store.get_quota_used("2026-12-24") == 100

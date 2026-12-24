@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import subprocess
+import threading
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -124,17 +125,20 @@ class AgentStorage:
         else:
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
 
+        self._lock = threading.RLock()
         self._conn = sqlite3.connect(
             str(self.db_path), timeout=5.0, check_same_thread=False
         )
         self._conn.row_factory = sqlite3.Row
-        self._conn.execute("PRAGMA journal_mode=WAL;")
-        self._conn.execute("PRAGMA busy_timeout=5000;")
-        self._conn.executescript(_SCHEMA_SQL)
-        self._conn.commit()
+        with self._lock:
+            self._conn.execute("PRAGMA journal_mode=WAL;")
+            self._conn.execute("PRAGMA busy_timeout=5000;")
+            self._conn.executescript(_SCHEMA_SQL)
+            self._conn.commit()
 
     def close(self) -> None:
-        self._conn.close()
+        with self._lock:
+            self._conn.close()
 
     def __enter__(self) -> AgentStorage:
         return self
@@ -153,7 +157,7 @@ class AgentStorage:
         synced_at: str | None = None,
     ) -> None:
         now = synced_at or utc_now_iso()
-        with self._conn:
+        with self._lock, self._conn:
             self._conn.execute(
                 """
                 INSERT INTO device_state (
@@ -185,9 +189,10 @@ class AgentStorage:
             )
 
     def get_device_state(self) -> dict[str, Any] | None:
-        row = self._conn.execute(
-            "SELECT * FROM device_state WHERE id = 1"
-        ).fetchone()
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM device_state WHERE id = 1"
+            ).fetchone()
         if row is None:
             return None
         return {
@@ -205,7 +210,7 @@ class AgentStorage:
         }
 
     def update_tokens(self, access_token: str, refresh_token: str) -> None:
-        with self._conn:
+        with self._lock, self._conn:
             self._conn.execute(
                 """
                 UPDATE device_state
@@ -221,7 +226,7 @@ class AgentStorage:
 
     def mark_revoked(self) -> None:
         """Xóa token cục bộ và đánh dấu thiết bị bị thu hồi (F5)."""
-        with self._conn:
+        with self._lock, self._conn:
             self._conn.execute(
                 """
                 UPDATE device_state
@@ -233,16 +238,17 @@ class AgentStorage:
 
     def update_last_sync(self, synced_at: str | None = None) -> None:
         now = synced_at or utc_now_iso()
-        with self._conn:
+        with self._lock, self._conn:
             self._conn.execute(
                 "UPDATE device_state SET last_sync_at = ?, updated_at = ? WHERE id = 1",
                 (now, now),
             )
 
     def get_quota_used(self, today_date: str) -> int:
-        row = self._conn.execute(
-            "SELECT quota_used_sec, quota_date FROM device_state WHERE id = 1"
-        ).fetchone()
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT quota_used_sec, quota_date FROM device_state WHERE id = 1"
+            ).fetchone()
         if row is None or row["quota_date"] != today_date:
             return 0
         return int(row["quota_used_sec"])
@@ -250,57 +256,60 @@ class AgentStorage:
     def add_quota_used(self, seconds: int, today_date: str) -> int:
         if seconds < 0:
             raise ValueError("seconds phải >= 0")
-        current = self.get_quota_used(today_date)
-        new_total = current + seconds
-        with self._conn:
-            self._conn.execute(
-                """
-                UPDATE device_state
-                SET quota_used_sec = ?, quota_date = ?, updated_at = ?
-                WHERE id = 1
-                """,
-                (new_total, today_date, utc_now_iso()),
-            )
-        return new_total
+        with self._lock:
+            current = self.get_quota_used(today_date)
+            new_total = current + seconds
+            with self._conn:
+                self._conn.execute(
+                    """
+                    UPDATE device_state
+                    SET quota_used_sec = ?, quota_date = ?, updated_at = ?
+                    WHERE id = 1
+                    """,
+                    (new_total, today_date, utc_now_iso()),
+                )
+            return new_total
 
     def save_policy(
         self, policy: dict[str, Any], hmac_sha256: str, verified_at: str | None = None
     ) -> bool:
         """Lưu chính sách nếu policy_version >= phiên bản cục bộ (chống hạ cấp)."""
         new_version = int(policy["policy_version"])
-        row = self._conn.execute(
-            "SELECT policy_version FROM policy_cache WHERE id = 1"
-        ).fetchone()
-        if row is not None and new_version < int(row["policy_version"]):
-            return False
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT policy_version FROM policy_cache WHERE id = 1"
+            ).fetchone()
+            if row is not None and new_version < int(row["policy_version"]):
+                return False
 
-        now = verified_at or utc_now_iso()
-        payload = json.dumps(policy, ensure_ascii=False, separators=(",", ":"))
-        with self._conn:
-            self._conn.execute(
-                """
-                INSERT INTO policy_cache (
-                    id, policy_id, policy_version, policy_json, hmac_sha256, verified_at
-                ) VALUES (1, ?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET
-                    policy_id = excluded.policy_id,
-                    policy_version = excluded.policy_version,
-                    policy_json = excluded.policy_json,
-                    hmac_sha256 = excluded.hmac_sha256,
-                    verified_at = excluded.verified_at
-                """,
-                (policy["policy_id"], new_version, payload, hmac_sha256, now),
-            )
-            self._conn.execute(
-                "UPDATE device_state SET last_sync_at = ?, updated_at = ? WHERE id = 1",
-                (now, now),
-            )
-        return True
+            now = verified_at or utc_now_iso()
+            payload = json.dumps(policy, ensure_ascii=False, separators=(",", ":"))
+            with self._conn:
+                self._conn.execute(
+                    """
+                    INSERT INTO policy_cache (
+                        id, policy_id, policy_version, policy_json, hmac_sha256, verified_at
+                    ) VALUES (1, ?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        policy_id = excluded.policy_id,
+                        policy_version = excluded.policy_version,
+                        policy_json = excluded.policy_json,
+                        hmac_sha256 = excluded.hmac_sha256,
+                        verified_at = excluded.verified_at
+                    """,
+                    (policy["policy_id"], new_version, payload, hmac_sha256, now),
+                )
+                self._conn.execute(
+                    "UPDATE device_state SET last_sync_at = ?, updated_at = ? WHERE id = 1",
+                    (now, now),
+                )
+            return True
 
     def get_policy(self) -> dict[str, Any] | None:
-        row = self._conn.execute(
-            "SELECT * FROM policy_cache WHERE id = 1"
-        ).fetchone()
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM policy_cache WHERE id = 1"
+            ).fetchone()
         if row is None:
             return None
         return {
@@ -337,7 +346,7 @@ class AgentStorage:
         if event["type"] not in VALID_EVENT_TYPES:
             raise ValueError(f"Loại sự kiện không hợp lệ: {event['type']}")
 
-        with self._conn:
+        with self._lock, self._conn:
             cur = self._conn.execute(
                 """
                 INSERT INTO event_queue (
@@ -357,49 +366,50 @@ class AgentStorage:
         return int(cur.lastrowid)
 
     def peek_event_batch(self, limit: int = 100) -> tuple[str, list[dict[str, Any]]] | None:
-        existing = self._conn.execute(
-            """
-            SELECT batch_idempotency_key FROM event_queue
-            WHERE batch_idempotency_key IS NOT NULL
-            ORDER BY id ASC LIMIT 1
-            """
-        ).fetchone()
-        if existing is not None:
-            key = str(existing["batch_idempotency_key"])
+        with self._lock:
+            existing = self._conn.execute(
+                """
+                SELECT batch_idempotency_key FROM event_queue
+                WHERE batch_idempotency_key IS NOT NULL
+                ORDER BY id ASC LIMIT 1
+                """
+            ).fetchone()
+            if existing is not None:
+                key = str(existing["batch_idempotency_key"])
+                rows = self._conn.execute(
+                    """
+                    SELECT ts, device_id, child_id, type, subject, duration_sec, policy_id
+                    FROM event_queue
+                    WHERE batch_idempotency_key = ?
+                    ORDER BY id ASC
+                    """,
+                    (key,),
+                ).fetchall()
+                return key, [{f: r[f] for f in EVENT_FIELDS} for r in rows]
+
             rows = self._conn.execute(
                 """
-                SELECT ts, device_id, child_id, type, subject, duration_sec, policy_id
+                SELECT id, ts, device_id, child_id, type, subject, duration_sec, policy_id
                 FROM event_queue
-                WHERE batch_idempotency_key = ?
-                ORDER BY id ASC
+                ORDER BY id ASC LIMIT ?
                 """,
-                (key,),
+                (limit,),
             ).fetchall()
+            if not rows:
+                return None
+
+            key = str(uuid.uuid4())
+            ids = [r["id"] for r in rows]
+            placeholders = ",".join("?" for _ in ids)
+            with self._conn:
+                self._conn.execute(
+                    f"UPDATE event_queue SET batch_idempotency_key = ? WHERE id IN ({placeholders})",
+                    [key, *ids],
+                )
             return key, [{f: r[f] for f in EVENT_FIELDS} for r in rows]
 
-        rows = self._conn.execute(
-            """
-            SELECT id, ts, device_id, child_id, type, subject, duration_sec, policy_id
-            FROM event_queue
-            ORDER BY id ASC LIMIT ?
-            """,
-            (limit,),
-        ).fetchall()
-        if not rows:
-            return None
-
-        key = str(uuid.uuid4())
-        ids = [r["id"] for r in rows]
-        placeholders = ",".join("?" for _ in ids)
-        with self._conn:
-            self._conn.execute(
-                f"UPDATE event_queue SET batch_idempotency_key = ? WHERE id IN ({placeholders})",
-                [key, *ids],
-            )
-        return key, [{f: r[f] for f in EVENT_FIELDS} for r in rows]
-
     def delete_event_batch(self, idempotency_key: str) -> int:
-        with self._conn:
+        with self._lock, self._conn:
             cur = self._conn.execute(
                 "DELETE FROM event_queue WHERE batch_idempotency_key = ?",
                 (idempotency_key,),
@@ -407,30 +417,34 @@ class AgentStorage:
         return int(cur.rowcount)
 
     def count_events(self) -> int:
-        row = self._conn.execute("SELECT COUNT(*) AS c FROM event_queue").fetchone()
+        with self._lock:
+            row = self._conn.execute("SELECT COUNT(*) AS c FROM event_queue").fetchone()
         return int(row["c"])
 
     def wipe_cache(self) -> None:
-        with self._conn:
-            self._conn.execute("DELETE FROM event_queue")
-        self._conn.execute("VACUUM")
+        with self._lock:
+            with self._conn:
+                self._conn.execute("DELETE FROM event_queue")
+            self._conn.execute("VACUUM")
+            self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
     def mark_command_applied(
         self, command_id: str, command_type: str, applied_at: str | None = None
     ) -> bool:
         now = applied_at or utc_now_iso()
-        with self._conn:
+        with self._lock, self._conn:
             cur = self._conn.execute(
                 """
                 INSERT OR IGNORE INTO applied_commands (command_id, command_type, applied_at)
                 VALUES (?, ?, ?)
                 """,
-                (command_id, command_type, now),    
+                (command_id, command_type, now),
             )
         return cur.rowcount == 1
 
     def is_command_applied(self, command_id: str) -> bool:
-        row = self._conn.execute(
-            "SELECT 1 FROM applied_commands WHERE command_id = ?", (command_id,)
-        ).fetchone()
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT 1 FROM applied_commands WHERE command_id = ?", (command_id,)
+            ).fetchone()
         return row is not None

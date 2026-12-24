@@ -61,6 +61,7 @@ def test_m4_child_report_url_derived_from_server_url(tmp_path: Path) -> None:
                 "policy_version",
                 "offline_mode",
                 "remaining_sec",
+                "quota_limit_sec",
                 "locked",
                 "in_grace_period",
                 "clock_tamper_detected",

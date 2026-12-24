@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import threading
 import time
 from typing import Any, Callable
 
@@ -52,12 +53,14 @@ class LockManager:
         self._monotonic_fn = monotonic_fn or time.monotonic
         self._lock_retry_cooldown_sec = lock_retry_cooldown_sec
 
+        self._lock = threading.RLock()
         self._warned_date = ""
         self._warned_minutes: set[int] = set()
         self._grace_started_mono: float | None = None
         self._locked_by_policy = False
         self._remote_locked = False
         self._last_lock_attempt_mono: float | None = None
+        self._override_until_mono: float = 0.0
         self.lock_reason = ""
 
     @property
@@ -70,11 +73,13 @@ class LockManager:
 
     def reset(self) -> None:
         """Hủy trạng thái khóa và ân hạn (ví dụ khi offline quá 7 ngày hoặc thiết bị bị thu hồi)."""
-        self._grace_started_mono = None
-        self._locked_by_policy = False
-        self._remote_locked = False
-        self._last_lock_attempt_mono = None
-        self.lock_reason = ""
+        with self._lock:
+            self._grace_started_mono = None
+            self._locked_by_policy = False
+            self._remote_locked = False
+            self._last_lock_attempt_mono = None
+            self._override_until_mono = 0.0
+            self.lock_reason = ""
 
     def force_lock(
         self,
@@ -86,32 +91,36 @@ class LockManager:
         reason: str = "remote_lock_now",
     ) -> bool:
         """Khóa phiên Windows ngay lập tức theo lệnh khẩn từ phụ huynh (<= 5s)."""
-        now_mono = self._monotonic_fn()
-        self._grace_started_mono = None
-        self._remote_locked = True
-        self._locked_by_policy = True
-        self.lock_reason = reason
-        self._last_lock_attempt_mono = now_mono
-        locked = bool(self._lock_fn())
-        if locked:
-            self._enqueue_event(
-                device_id=device_id,
-                child_id=child_id,
-                policy_id=policy_id,
-                event_type="locked",
-                subject=reason,
-                duration_sec=quota_used_sec,
-            )
-            logger.info("Đã thực thi lệnh khóa khẩn cấp (lý do=%s)", reason)
-        return locked
+        with self._lock:
+            now_mono = self._monotonic_fn()
+            self._grace_started_mono = None
+            self._override_until_mono = 0.0
+            self._remote_locked = True
+            self._locked_by_policy = True
+            self.lock_reason = reason
+            self._last_lock_attempt_mono = now_mono
+            locked = bool(self._lock_fn())
+            if locked:
+                self._enqueue_event(
+                    device_id=device_id,
+                    child_id=child_id,
+                    policy_id=policy_id,
+                    event_type="locked",
+                    subject=reason,
+                    duration_sec=quota_used_sec,
+                )
+                logger.info("Đã thực thi lệnh khóa khẩn cấp (lý do=%s)", reason)
+            return locked
 
-    def unlock_override(self) -> None:
-        """Mở trạng thái khóa từ xa hoặc tạm xóa trạng thái khóa/ân hạn khi phụ huynh cho phép."""
-        self._grace_started_mono = None
-        self._locked_by_policy = False
-        self._remote_locked = False
-        self._last_lock_attempt_mono = None
-        self.lock_reason = ""
+    def unlock_override(self, grace_sec: float = 900.0) -> None:
+        """Mở trạng thái khóa từ xa và tạm miễn khóa lại trong grace_sec khi phụ huynh mở khóa."""
+        with self._lock:
+            self._grace_started_mono = None
+            self._locked_by_policy = False
+            self._remote_locked = False
+            self._last_lock_attempt_mono = None
+            self._override_until_mono = self._monotonic_fn() + max(0.0, float(grace_sec))
+            self.lock_reason = ""
 
     def _enqueue_event(
         self,
@@ -234,54 +243,58 @@ class LockManager:
         child_id: str,
     ) -> bool:
         """Đánh giá cảnh báo/ân hạn/khóa. Trả về True nếu vừa thực hiện khóa màn hình."""
-        now_mono = self._monotonic_fn()
-        policy_id = str(policy.get("policy_id", ""))
-        quota_cfg = policy.get("quota") or {}
-        grace_sec = max(0, int(quota_cfg.get("grace_period_sec", 60)))
+        with self._lock:
+            now_mono = self._monotonic_fn()
+            policy_id = str(policy.get("policy_id", ""))
+            quota_cfg = policy.get("quota") or {}
+            grace_sec = max(0, int(quota_cfg.get("grace_period_sec", 60)))
 
-        self._handle_warnings(status, policy, device_id, child_id)
+            self._handle_warnings(status, policy, device_id, child_id)
 
-        if self._remote_locked:
-            return self._execute_lock(
-                now_mono,
-                self.lock_reason or "remote_lock_now",
-                status,
-                policy_id,
-                device_id,
-                child_id,
-            )
+            if self._remote_locked:
+                return self._execute_lock(
+                    now_mono,
+                    self.lock_reason or "remote_lock_now",
+                    status,
+                    policy_id,
+                    device_id,
+                    child_id,
+                )
 
-        if not status.must_lock:
-            self.reset()
+            if not status.must_lock:
+                self.reset()
+                return False
+
+            if now_mono < self._override_until_mono:
+                return False
+
+            # Ngoài khung giờ 7x48: khóa ngay (<= 5s theo F1), không chờ ân hạn 60s.
+            if status.lock_reason == "outside_schedule":
+                self._grace_started_mono = None
+                return self._execute_lock(
+                    now_mono, "outside_schedule", status, policy_id, device_id, child_id
+                )
+
+            # Hết quota ngày: cho ân hạn 60s để lưu bài trước khi khóa.
+            if self._locked_by_policy or grace_sec == 0:
+                return self._execute_lock(
+                    now_mono, "quota_exceeded", status, policy_id, device_id, child_id
+                )
+
+            if self._grace_started_mono is None:
+                self._grace_started_mono = now_mono
+                self.lock_reason = "grace_period"
+                self._notify_fn(
+                    {
+                        "op": "quota_warning",
+                        "minutes_left": 0,
+                        "grace_sec": grace_sec,
+                    }
+                )
+                return False
+
+            if (now_mono - self._grace_started_mono) >= grace_sec:
+                return self._execute_lock(
+                    now_mono, "quota_exceeded", status, policy_id, device_id, child_id
+                )
             return False
-
-        # Ngoài khung giờ 7x48: khóa ngay (<= 5s theo F1), không chờ ân hạn 60s.
-        if status.lock_reason == "outside_schedule":
-            self._grace_started_mono = None
-            return self._execute_lock(
-                now_mono, "outside_schedule", status, policy_id, device_id, child_id
-            )
-
-        # Hết quota ngày: cho ân hạn 60s để lưu bài trước khi khóa.
-        if self._locked_by_policy or grace_sec == 0:
-            return self._execute_lock(
-                now_mono, "quota_exceeded", status, policy_id, device_id, child_id
-            )
-
-        if self._grace_started_mono is None:
-            self._grace_started_mono = now_mono
-            self.lock_reason = "grace_period"
-            self._notify_fn(
-                {
-                    "op": "quota_warning",
-                    "minutes_left": 0,
-                    "grace_sec": grace_sec,
-                }
-            )
-            return False
-
-        if (now_mono - self._grace_started_mono) >= grace_sec:
-            return self._execute_lock(
-                now_mono, "quota_exceeded", status, policy_id, device_id, child_id
-            )
-        return False

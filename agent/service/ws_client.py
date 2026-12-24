@@ -172,17 +172,23 @@ class WsClient:
         # Chuyển timeout về blocking và dùng URI ws:// trên socket TLS đã ghim để websockets không bọc TLS lần hai.
         tls_sock.settimeout(None)
         inner_uri = "ws://" + self.ws_url[len("wss://") :]
-        ws_conn = connect(
-            inner_uri,
-            sock=tls_sock,
-            ssl=None,
-            proxy=None,
-            additional_headers={"Authorization": f"Bearer {state['access_token']}"},
-            open_timeout=self.open_timeout,
-            ping_interval=self.ping_interval,
-            ping_timeout=self.ping_timeout,
-        )
+        try:
+            ws_conn = connect(
+                inner_uri,
+                sock=tls_sock,
+                ssl=None,
+                proxy=None,
+                additional_headers={"Authorization": f"Bearer {state['access_token']}"},
+                open_timeout=self.open_timeout,
+                ping_interval=self.ping_interval,
+                ping_timeout=self.ping_timeout,
+            )
+        except Exception:
+            tls_sock.close()
+            raise
+        self._last_connect_succeeded = False
         with ws_conn as ws:
+            self._last_connect_succeeded = True
             self.connected.set()
             try:
                 while not self._stop_event.is_set():
@@ -203,6 +209,7 @@ class WsClient:
                 self._stop_event.wait(min(backoff, 2.0))
                 continue
 
+            self._last_connect_succeeded = False
             try:
                 if self.connect_once():
                     backoff = self.backoff_initial_sec
@@ -214,6 +221,8 @@ class WsClient:
                     continue
                 logger.warning("WebSocket bị từ chối handshake (HTTP %s)", status_code)
             except ConnectionClosed as exc:
+                if self._last_connect_succeeded:
+                    backoff = self.backoff_initial_sec
                 code = exc.rcvd.code if exc.rcvd else None
                 if code in (4001, 4401) and self._try_refresh_after_auth_error():
                     backoff = self.backoff_initial_sec

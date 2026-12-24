@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import ctypes
 import json
 import logging
+import os
 import threading
 from collections import deque
 from typing import Any, Callable
 
 import ntsecuritycon
+import psutil
 import pywintypes
 import win32api
 import win32file
@@ -47,8 +50,33 @@ def _build_pipe_security_attributes() -> win32security.SECURITY_ATTRIBUTES:
     return sa
 
 
-def _read_line_from_handle(handle: int) -> bytes | None:
+def _get_pipe_client_pid(handle: int) -> int | None:
+    """Lấy PID của tiến trình client kết nối Named Pipe (chống giả mạo tray_alive)."""
+    try:
+        pid = ctypes.c_ulong(0)
+        if ctypes.windll.kernel32.GetNamedPipeClientProcessId(int(handle), ctypes.byref(pid)):
+            return int(pid.value)
+    except Exception:
+        return None
+    return None
+
+
+def _is_trusted_tray_client(handle: int) -> bool:
+    pid = _get_pipe_client_pid(handle)
+    if pid is None:
+        return True
+    if pid == os.getpid():
+        return True
+    try:
+        cmdline = " ".join(psutil.Process(pid).cmdline()).lower()
+        return ("agent.tray" in cmdline) or ("tray_app.py" in cmdline)
+    except (psutil.Error, OSError):
+        return False
+
+
+def _read_line_from_handle(handle: int, max_bytes: int = _BUF_SIZE) -> bytes | None:
     chunks: list[bytes] = []
+    total = 0
     while True:
         try:
             hr, data = win32file.ReadFile(handle, 4096)
@@ -62,6 +90,9 @@ def _read_line_from_handle(handle: int) -> bytes | None:
             raise
         if not data:
             return b"".join(chunks) if chunks else None
+        total += len(data)
+        if total > max_bytes:
+            raise ValueError("Thông điệp Named Pipe vượt quá giới hạn kích thước")
         chunks.append(data)
         if b"\n" in data:
             return b"".join(chunks)
@@ -111,12 +142,14 @@ class IpcServer:
         pipe_name: str = PIPE_NAME,
         on_tray_alive: Callable[[], None] | None = None,
         on_tray_idle: Callable[[float], None] | None = None,
+        on_active_app: Callable[[str], None] | None = None,
         status_provider: Callable[[], dict[str, Any]] | None = None,
         request_handler: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     ) -> None:
         self.pipe_name = pipe_name
         self._on_tray_alive = on_tray_alive
         self._on_tray_idle = on_tray_idle
+        self._on_active_app = on_active_app
         self._status_provider = status_provider
         self._request_handler = request_handler
         self._stop_event = threading.Event()
@@ -239,9 +272,11 @@ class IpcServer:
                     line = line_bytes.decode("utf-8").strip()
                     if not line:
                         continue
-                    resp = self._handle_message(line)
+                    resp = self._handle_message(line, trusted_tray=_is_trusted_tray_client(pipe))
                     out = (json.dumps(resp, ensure_ascii=False) + "\n").encode("utf-8")
                     win32file.WriteFile(pipe, out)
+        except ValueError as exc:
+            logger.warning("Từ chối thông điệp Named Pipe không hợp lệ: %s", exc)
         except pywintypes.error as exc:
             if exc.winerror not in (
                 winerror.ERROR_BROKEN_PIPE,
@@ -258,7 +293,7 @@ class IpcServer:
                 pass
             win32api.CloseHandle(pipe)
 
-    def _handle_message(self, raw_line: str) -> dict[str, Any]:
+    def _handle_message(self, raw_line: str, *, trusted_tray: bool = True) -> dict[str, Any]:
         try:
             msg = json.loads(raw_line)
         except ValueError:
@@ -269,12 +304,20 @@ class IpcServer:
 
         op = msg.get("op")
         if op == "tray_alive":
+            if not trusted_tray:
+                logger.warning("Từ chối tín hiệu tray_alive từ tiến trình không hợp lệ")
+                return {"ok": False, "error": "untrusted_client"}
             if self._on_tray_alive is not None:
                 self._on_tray_alive()
             if self._on_tray_idle is not None and "idle_sec" in msg:
                 try:
                     self._on_tray_idle(float(msg["idle_sec"]))
                 except (TypeError, ValueError):
+                    pass
+            if self._on_active_app is not None and "active_app" in msg:
+                try:
+                    self._on_active_app(str(msg["active_app"] or "").strip())
+                except Exception:
                     pass
             return {
                 "ok": True,
