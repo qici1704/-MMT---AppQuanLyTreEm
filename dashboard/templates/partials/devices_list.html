@@ -1,54 +1,48 @@
 {% if feedback %}
-  <div class="alert {{ feedback.level }}">{{ feedback.message }}</div>
+  <div class="alert {{ feedback.level }}" style="margin-bottom:12px;">{{ feedback.message }}</div>
 {% endif %}
 
+<div class="divide-list">
 {% for dev in devices %}
-  <div class="device-item">
-    <div class="item-head">
-      <div>
-        <strong>{{ dev.device_name }}</strong>
-        <span class="muted">({{ dev.os_version or 'Windows' }})</span>
+  <div style="padding:12px 0; display:flex; align-items:center; justify-content:space-between; gap:12px;">
+    <div style="display:flex; flex-direction:column; gap:2px; min-width:0;">
+      <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+        <span class="title-md">{{ dev.device_name }}</span>
+        {% if dev.status == 'revoked' %}
+          <span class="badge sm revoked">Đã thu hồi</span>
+        {% elif dev.ws_online %}
+          <span class="badge sm online">Online</span>
+        {% elif dev.sync_stale %}
+          <span class="badge sm warn">Mất đồng bộ</span>
+        {% else %}
+          <span class="badge sm offline">Offline</span>
+        {% endif %}
       </div>
-      {% if dev.status == 'revoked' %}
-        <span class="badge revoked">Đã thu hồi</span>
-      {% elif dev.ws_online %}
-        <span class="badge online">Đang online (WS)</span>
-      {% else %}
-        <span class="badge offline">Ngoại tuyến / Chờ Heartbeat</span>
-      {% endif %}
-    </div>
-
-    <div class="muted" style="font-size:13px; margin-bottom:10px;">
-      ID: <code>{{ dev.device_id }}</code> ·
-      Chính sách: <strong>v{{ dev.last_policy_version }}</strong> ·
-      Trạng thái: <code>{{ dev.last_agent_state or 'unknown' }}</code> ·
-      Lần cuối: <code>{{ dev.last_seen_at or 'chưa có' }}</code>
+      <span class="body-sm muted tabular-nums">
+        {{ dev.device_id }} • v{{ dev.last_policy_version }} • {{ dev.last_seen_at or 'Chưa đồng bộ' }}
+      </span>
     </div>
 
     {% if dev.status == 'active' %}
-      <div class="btn-row">
-        <button class="btn btn-warn btn-sm"
-                hx-post="/dashboard/devices/{{ dev.device_id }}/command?cmd_type=lock_now&child_id={{ selected_child.id }}"
-                hx-target="#cmd-feedback"
-                hx-swap="innerHTML">Khóa ngay</button>
-        <button class="btn btn-success btn-sm"
-                hx-post="/dashboard/devices/{{ dev.device_id }}/command?cmd_type=unlock&child_id={{ selected_child.id }}"
-                hx-target="#cmd-feedback"
-                hx-swap="innerHTML">Mở khóa</button>
-        <button class="btn btn-primary btn-sm"
-                hx-post="/dashboard/devices/{{ dev.device_id }}/command?cmd_type=add_time&minutes=15&child_id={{ selected_child.id }}"
-                hx-target="#cmd-feedback"
-                hx-swap="innerHTML">+15 phút</button>
-        <button class="btn btn-danger btn-sm"
-                hx-post="/dashboard/devices/{{ dev.device_id }}/revoke?child_id={{ selected_child.id }}"
-                hx-target="#devices-container"
-                hx-swap="innerHTML"
-                hx-confirm="Thu hồi thiết bị {{ dev.device_name }}? Máy sẽ lập tức bị ngắt kết nối và cần ghép lại.">
-          Thu hồi máy
-        </button>
-      </div>
+    <div class="btn-row" style="flex-shrink:0;">
+      {% if devices|length > 1 %}
+        <a href="/dashboard/overview?child_id={{ selected_child.id }}&device_id={{ dev.device_id }}"
+           class="btn btn-ghost btn-sm">Điều khiển</a>
+      {% endif %}
+      <button type="button"
+              class="btn btn-danger-outline btn-sm"
+              hx-post="/dashboard/devices/{{ dev.device_id }}/revoke?child_id={{ selected_child.id }}"
+              hx-target="#devices-container"
+              hx-swap="innerHTML"
+              hx-confirm="Thu hồi thiết bị {{ dev.device_name }}? Máy sẽ lập tức bị ngắt kết nối và cần ghép lại.">
+        Thu hồi
+      </button>
+    </div>
     {% endif %}
   </div>
 {% else %}
-  <p class="muted">Chưa có máy Windows nào được ghép cho hồ sơ này. Hãy tạo mã ghép 8 ký tự ở khung phía trên.</p>
+  <p class="body-sm muted" style="margin:0; padding:8px 0;">
+    Chưa có máy Windows nào được ghép cho hồ sơ này.
+  </p>
 {% endfor %}
+</div>

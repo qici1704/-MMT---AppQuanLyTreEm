@@ -297,6 +297,7 @@ def test_m4_open_child_report_and_transparency_content(
     assert ok is True
     assert url == "https://10.0.0.5:8443/child/report"
     assert opened_urls == ["https://10.0.0.5:8443/child/report"]
+    assert tray._derive_privacy_url() == "https://10.0.0.5:8443/child/privacy"
 
     # Khi thiếu child_report_url
     tray_no_url = TrayApp(

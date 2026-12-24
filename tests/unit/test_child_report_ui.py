@@ -252,6 +252,59 @@ def test_child_portal_auth_role_isolation_and_anti_idor(client: TestClient):
     assert "Biểu đồ thời lượng em dùng theo ngày trong tuần" in r_week.text
     assert "code.exe" in r_week.text
 
+    # Trang minh bạch chi tiết (/child/privacy - Stitch Screen 7)
+    r_priv = client.get("/child/privacy")
+    assert r_priv.status_code == 200
+    assert "Ứng dụng này ghi nhận gì về em?" in r_priv.text
+    assert "Có ghi nhận" in r_priv.text
+    assert "KHÔNG bao giờ ghi nhận" in r_priv.text
+    assert "Quay lại trang của em" in r_priv.text
+
+    # Gửi yêu cầu từ Modal 8a/8b qua POST /child/requests (chuẩn hóa SLD + CSRF)
+    csrf = _extract_csrf(html)
+    r_bad_csrf = client.post(
+        "/child/requests",
+        data={"csrf_token": "wrong", "req_type": "extra_time", "subject": "15", "message": "test"},
+    )
+    assert r_bad_csrf.status_code == 403
+
+    r_req_time = client.post(
+        "/child/requests",
+        data={"csrf_token": csrf, "req_type": "extra_time", "subject": "30", "message": "Con làm nốt bài"},
+        headers={"X-CSRF-Token": csrf, "HX-Request": "true"},
+    )
+    assert r_req_time.status_code == 200
+    assert "Đã gửi yêu cầu tới bố/mẹ thành công" in r_req_time.text
+    assert "+30 phút" in r_req_time.text
+
+    r_req_dom = client.post(
+        "/child/requests",
+        data={
+            "csrf_token": csrf,
+            "req_type": "unblock_domain",
+            "subject": "https://sub.khoahoc.edu.vn/bai-tap?id=9",
+            "message": "Trang học tập ạ",
+        },
+        headers={"X-CSRF-Token": csrf, "HX-Request": "true"},
+    )
+    assert r_req_dom.status_code == 200
+    assert "khoahoc.edu.vn" in r_req_dom.text
+    assert "bai-tap" not in r_req_dom.text
+
+    # Tên miền sai trả 400 + alert lỗi để modal giữ mở hiển thị phản hồi
+    r_req_bad_dom = client.post(
+        "/child/requests",
+        data={
+            "csrf_token": csrf,
+            "req_type": "unblock_domain",
+            "subject": "khong hop le!",
+            "message": "test",
+        },
+        headers={"X-CSRF-Token": csrf, "HX-Request": "true"},
+    )
+    assert r_req_bad_dom.status_code == 400
+    assert "alert danger" in r_req_bad_dom.text
+
 
 def test_child_report_matches_parent_report_numbers_exactly(db_session: Session):
     app = create_app()

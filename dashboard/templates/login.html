@@ -1,3 +1,4 @@
+{% from "_icons.html" import icon %}
 <!DOCTYPE html>
 <html lang="vi">
 <head>
@@ -8,36 +9,94 @@
 </head>
 <body>
   <div class="login-shell">
-    <div class="login-card">
-      <h1>OpenGuard Kids</h1>
-      <p class="muted" style="margin-top:0; margin-bottom:18px;">
-        Đăng nhập tài khoản phụ huynh để quản lý thời gian, ứng dụng và website cho trẻ.
-      </p>
-
-      {% if error %}
-        <div class="alert danger">{{ error }}</div>
-      {% endif %}
-
-      <form method="post" action="/dashboard/login">
-        <div class="field">
-          <label class="field-label" for="username">Tên đăng nhập</label>
-          <input id="username" name="username" type="text" required autocomplete="username" placeholder="parent1" />
+    <main class="login-wrap">
+      <!-- Brand Header (Stitch Screen 1) -->
+      <div class="login-brand">
+        <div class="brand-badge lg">
+          {{ icon("shield_person", 26) }}
         </div>
-        <div class="field">
-          <label class="field-label" for="password">Mật khẩu</label>
-          <input id="password" name="password" type="password" required autocomplete="current-password" placeholder="••••••••" />
-        </div>
-        <button type="submit" class="btn btn-primary" style="width:100%; margin-top:6px;">
-          Đăng nhập
-        </button>
-      </form>
-
-      <div class="alert" style="margin-top:16px; margin-bottom:0; font-size:13px;">
-        <strong>Tài khoản mẫu (Lab):</strong><br/>
-        <code>parent1</code> / <code>Parent1@123</code> (Bé An)<br/>
-        <code>parent2</code> / <code>Parent2@123</code> (Bé Bình)
+        <h1 class="headline-lg">OpenGuard Kids</h1>
+        <p class="body-md muted" style="margin:0;">
+          Cổng quản lý máy tính trẻ em minh bạch dành cho Phụ huynh
+        </p>
       </div>
-    </div>
+
+      <!-- Login Card -->
+      <article class="card pad-lg">
+        <header style="display:flex; flex-direction:column; gap:4px;">
+          <h2 class="headline-md">Đăng nhập tài khoản Phụ huynh</h2>
+          <p class="body-sm muted" style="margin:0;">
+            Quản lý thời gian sử dụng, quy tắc ứng dụng và yêu cầu từ con bạn.
+          </p>
+        </header>
+
+        {% if error %}
+          <div class="alert danger" role="alert">
+            {{ icon("block", 18) }}
+            <span>{{ error }}</span>
+          </div>
+        {% endif %}
+
+        <form method="post" action="/dashboard/login" style="display:flex; flex-direction:column; gap:16px;">
+          <label class="field">
+            <span class="field-label">Tên đăng nhập</span>
+            <div class="input-icon-wrap">
+              <span class="input-icon-left">{{ icon("person", 18) }}</span>
+              <input
+                type="text"
+                name="username"
+                autocomplete="username"
+                placeholder="Ví dụ: parent1"
+                required
+                class="input-has-left"
+              />
+            </div>
+          </label>
+
+          <label class="field">
+            <span class="field-label">Mật khẩu</span>
+            <div class="input-icon-wrap">
+              <span class="input-icon-left">{{ icon("lock", 18) }}</span>
+              <input
+                id="password-input"
+                type="password"
+                name="password"
+                autocomplete="current-password"
+                placeholder="Nhập mật khẩu"
+                required
+                class="input-has-left input-has-right"
+              />
+              <button
+                type="button"
+                aria-label="Hiện hoặc ẩn mật khẩu"
+                onclick="var p=document.getElementById('password-input'); p.type=(p.type==='password'?'text':'password');"
+                class="input-icon-right-btn"
+              >
+                {{ icon("visibility", 18) }}
+              </button>
+            </div>
+          </label>
+
+          <button type="submit" class="btn btn-primary btn-full">
+            Đăng nhập
+          </button>
+        </form>
+
+        <footer class="surface-box" style="display:flex; align-items:flex-start; gap:10px; padding:12px;">
+          <span class="muted" style="margin-top:1px;">{{ icon("verified_user", 18) }}</span>
+          <div class="body-sm muted" style="display:flex; flex-direction:column; gap:6px;">
+            <p style="margin:0;">
+              Bảo mật phiên: Tài khoản tự khóa <strong class="tabular-nums" style="color:var(--text);">15 phút</strong> sau
+              <strong class="tabular-nums" style="color:var(--text);">5 lần</strong> nhập sai mật khẩu liên tiếp.
+            </p>
+            <div>
+              <strong>Lab demo:</strong> <code>parent1</code> / <code>Parent1@123</code> ·
+              <a href="/child/login">Cổng học sinh →</a>
+            </div>
+          </div>
+        </footer>
+      </article>
+    </main>
   </div>
 </body>
 </html>

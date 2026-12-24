@@ -1,1 +1,11 @@
-<div class="alert {{ level or 'success' }}">{{ message }}</div>
+{% from "_icons.html" import icon %}
+<div class="alert {{ level or 'success' }}" role="status">
+  {% if level == 'danger' %}
+    {{ icon("block", 18) }}
+  {% elif level == 'warn' %}
+    {{ icon("privacy_tip", 18) }}
+  {% else %}
+    {{ icon("check_circle", 18) }}
+  {% endif %}
+  <span>{{ message }}</span>
+</div>

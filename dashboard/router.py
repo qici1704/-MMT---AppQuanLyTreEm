@@ -49,15 +49,54 @@ STATIC_DIR = DASHBOARD_DIR / "static"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
-DAY_NAMES = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"]
-CATEGORY_OPTIONS = [
-    ("adult_sim", "Nội dung người lớn"),
-    ("gambling", "Cờ bạc / Cá cược"),
-    ("violence", "Bạo lực"),
-    ("malware", "Mã độc / Lừa đảo"),
-    ("social", "Mạng xã hội"),
-    ("gaming", "Trò chơi trực tuyến"),
+DAY_NAMES = ["Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7", "Chủ nhật"]
+SCHEDULE_SLOTS = [
+    ("06:00–08:00", 12, 16),
+    ("08:00–11:00", 16, 22),
+    ("11:00–14:00", 22, 28),
+    ("14:00–17:00", 28, 34),
+    ("17:00–20:00", 34, 40),
+    ("20:00–21:00", 40, 42),
+    ("21:00–23:00", 42, 46),
 ]
+CATEGORY_OPTIONS = [
+    ("gambling", "Cờ bạc"),
+    ("social", "Mạng xã hội"),
+    ("gaming", "Trò chơi"),
+    ("entertainment", "Video / Giải trí"),
+    ("uncategorized", "Khác (Proxy / VPN)"),
+]
+
+
+def _format_minutes_vi(minutes_val: float | int) -> str:
+    total = max(0, int(round(float(minutes_val))))
+    hours, mins = divmod(total, 60)
+    if hours > 0 and mins > 0:
+        return f"{hours} giờ {mins} phút"
+    if hours > 0:
+        return f"{hours} giờ"
+    return f"{mins} phút"
+
+
+templates.env.filters["minutes_vi"] = _format_minutes_vi
+
+
+def _build_schedule_grid(schedule_7x48: list[str]) -> list[list[bool]]:
+    grid: list[list[bool]] = []
+    for d in range(7):
+        mask = schedule_7x48[d] if d < len(schedule_7x48) and len(schedule_7x48[d]) == 48 else ("0" * 48)
+        row = ["1" in mask[s:e] for _lbl, s, e in SCHEDULE_SLOTS]
+        grid.append(row)
+    return grid
+
+
+def _canonical_blocked_set(cats: list[str]) -> set[str]:
+    aliases = {"inappropriate_sim": "adult_sim", "games": "gaming"}
+    out = {str(c) for c in cats}
+    for c in list(out):
+        if c in aliases:
+            out.add(aliases[c])
+    return out
 
 
 def _half_hour_options() -> list[dict[str, Any]]:
@@ -176,19 +215,31 @@ def _device_view_list(db: Session, child_id: str) -> list[dict[str, Any]]:
     devices = db.scalars(
         select(Device).where(Device.child_id == child_id).order_by(Device.created_at.desc())
     ).all()
-    return [
-        {
-            "device_id": d.id,
-            "device_name": d.device_name,
-            "os_version": d.os_version,
-            "last_seen_at": format_utc(d.last_seen_at),
-            "last_policy_version": d.last_policy_version,
-            "last_agent_state": d.last_agent_state,
-            "status": "revoked" if d.revoked_at else "active",
-            "ws_online": ws_manager.is_connected(d.id) and d.revoked_at is None,
-        }
-        for d in devices
-    ]
+    now = utcnow()
+    stale_cutoff = now - timedelta(days=7)
+    out: list[dict[str, Any]] = []
+    for d in devices:
+        ws_online = ws_manager.is_connected(d.id) and d.revoked_at is None
+        is_sync_stale = (
+            d.revoked_at is None
+            and not ws_online
+            and (d.last_agent_state == "offline_expired" or (d.last_seen_at is not None and d.last_seen_at < stale_cutoff))
+        )
+        out.append(
+            {
+                "device_id": d.id,
+                "device_name": d.device_name,
+                "os_version": d.os_version,
+                "last_seen_at": format_utc(d.last_seen_at),
+                "last_policy_version": d.last_policy_version,
+                "last_agent_state": d.last_agent_state,
+                "status": "revoked" if d.revoked_at else "active",
+                "ws_online": ws_online,
+                "sync_stale": is_sync_stale,
+                "created_at": format_utc(d.created_at),
+            }
+        )
+    return out
 
 
 def _requests_view_list(db: Session, child_id: str) -> list[dict[str, Any]]:
@@ -383,10 +434,40 @@ def logout_submit(
 
 # ---------------- Tab 1: Overview (Children, Enroll, Devices, Commands) ----------------
 
+def _overview_usage_summary(
+    db: Session, auth: AuthContext, child: Child | None
+) -> dict[str, Any]:
+    if child is None:
+        return {
+            "used_minutes": 0,
+            "quota_minutes": 90,
+            "remaining_minutes": 90,
+            "pct": 0,
+            "used_label": "0 phút",
+            "quota_label": "1 giờ 30 phút",
+            "remaining_label": "1 giờ 30 phút",
+        }
+    report = get_child_report(child.id, range_type="day", target_date=None, auth=auth, db=db)
+    used_min = int(round(float(report.get("total_active_minutes", 0))))
+    quota_min = int(report.get("quota_minutes", 90) or 90)
+    remaining_min = max(0, quota_min - used_min)
+    pct = min(100, int(round((used_min / quota_min) * 100))) if quota_min > 0 else 0
+    return {
+        "used_minutes": used_min,
+        "quota_minutes": quota_min,
+        "remaining_minutes": remaining_min,
+        "pct": pct,
+        "used_label": _format_minutes_vi(used_min),
+        "quota_label": _format_minutes_vi(quota_min),
+        "remaining_label": _format_minutes_vi(remaining_min),
+    }
+
+
 @router.get("/overview", response_class=HTMLResponse)
 def overview_page(
     request: Request,
     child_id: str | None = Query(default=None),
+    device_id: str | None = Query(default=None),
     db: Session = Depends(get_db),
 ):
     auth, err_resp = _require_parent_auth(request, db)
@@ -395,6 +476,9 @@ def overview_page(
     assert auth is not None
     children, selected = _select_child(db, auth.user, child_id)
     devices = _device_view_list(db, selected.id) if selected else []
+    primary_device = next((d for d in devices if device_id and d["device_id"] == device_id), None)
+    if primary_device is None:
+        primary_device = next((d for d in devices if d["status"] == "active"), devices[0] if devices else None)
     return templates.TemplateResponse(
         request,
         "overview.html",
@@ -406,6 +490,8 @@ def overview_page(
             "active_tab": "overview",
             "pending_requests_count": _pending_requests_count(db, selected.id if selected else None),
             "devices": devices,
+            "primary_device": primary_device,
+            "usage_summary": _overview_usage_summary(db, auth, selected),
             "flash": None,
             "feedback": None,
         },
@@ -724,14 +810,21 @@ def policy_page(
             "policy": pol,
             "half_hour_options": _half_hour_options(),
             "day_names": DAY_NAMES,
+            "schedule_slots": SCHEDULE_SLOTS,
+            "schedule_grid": _build_schedule_grid(pol["schedule_7x48"]),
             "category_options": CATEGORY_OPTIONS,
+            "checked_categories": _canonical_blocked_set(pol["dns"].get("blocked_categories", [])),
             "sched_form": {
                 "weekday_start": wd_start,
                 "weekday_end": wd_end,
                 "weekend_start": we_start,
                 "weekend_end": we_end,
             },
+            "app_rules": pol["apps"].get("rules", []),
             "app_rules_text": "\n".join(app_lines),
+            "blocked_domains": pol["dns"].get("blocked_domains", []),
+            "allowed_domains": pol["dns"].get("allowed_domains", []),
+            "always_allow_domains": pol["dns"].get("always_allow_domains", []),
             "blocked_domains_text": "\n".join(pol["dns"].get("blocked_domains", [])),
             "allowed_domains_text": "\n".join(pol["dns"].get("allowed_domains", [])),
             "always_allow_domains_text": "\n".join(pol["dns"].get("always_allow_domains", [])),
@@ -777,9 +870,21 @@ async def dashboard_save_policy(
             request, "partials/alert.html", {"level": "danger", "message": "Giá trị số không hợp lệ."}, status_code=400
         )
 
-    wd_mask = _build_day_mask(wd_start, wd_end)
-    we_mask = _build_day_mask(we_start, we_end)
-    schedule_7x48 = [wd_mask, wd_mask, wd_mask, wd_mask, wd_mask, we_mask, we_mask]
+    day_masks: list[str] = []
+    for idx in range(7):
+        raw_mask = str(form.get(f"schedule_day_{idx}", "")).strip()
+        if len(raw_mask) == 48 and all(ch in ("0", "1") for ch in raw_mask):
+            day_masks.append(raw_mask)
+        else:
+            day_masks = []
+            break
+
+    if day_masks:
+        schedule_7x48 = day_masks
+    else:
+        wd_mask = _build_day_mask(wd_start, wd_end)
+        we_mask = _build_day_mask(we_start, we_end)
+        schedule_7x48 = [wd_mask, wd_mask, wd_mask, wd_mask, wd_mask, we_mask, we_mask]
 
     app_rules = []
     for raw_line in str(form.get("app_rules_text", "")).splitlines():
@@ -994,6 +1099,7 @@ def reports_page(
     rt = "week" if range_type == "week" else "day"
     td = target_date or utcnow().date().isoformat()
     report = get_child_report(selected.id, range_type=rt, target_date=td, auth=auth, db=db)
+    deletion_status = get_data_deletion_status(selected.id, auth=auth, db=db)
 
     return templates.TemplateResponse(
         request,
@@ -1009,6 +1115,8 @@ def reports_page(
             "target_date": td,
             "report": report,
             "audit_logs": _audit_view_list(db, selected.id),
+            "status": deletion_status,
+            "feedback": None,
             "flash": None,
         },
     )
@@ -1034,7 +1142,7 @@ def dashboard_report_partial(
 
 # ---------------- Tab 5: Data Deletion ----------------
 
-@router.get("/data", response_class=HTMLResponse)
+@router.get("/data")
 def data_page(
     request: Request,
     child_id: str | None = Query(default=None),
@@ -1043,27 +1151,8 @@ def data_page(
     auth, err_resp = _require_parent_auth(request, db)
     if err_resp:
         return err_resp
-    assert auth is not None
-    children, selected = _select_child(db, auth.user, child_id)
-    if selected is None:
-        return RedirectResponse("/dashboard/overview", status_code=303)
-
-    status = get_data_deletion_status(selected.id, auth=auth, db=db)
-    return templates.TemplateResponse(
-        request,
-        "data.html",
-        {
-            "user": auth.user,
-            "csrf_token": auth.session.csrf_token,
-            "children": children,
-            "selected_child": selected,
-            "active_tab": "data",
-            "pending_requests_count": _pending_requests_count(db, selected.id),
-            "status": status,
-            "feedback": None,
-            "flash": None,
-        },
-    )
+    target = f"/dashboard/reports?child_id={child_id}#privacy" if child_id else "/dashboard/reports#privacy"
+    return RedirectResponse(target, status_code=303)
 
 
 @router.post("/children/{child_id}/wipe-data", response_class=HTMLResponse)

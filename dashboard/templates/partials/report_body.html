@@ -1,54 +1,55 @@
-<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
-  <div class="muted">
-    Kỳ báo cáo: <strong>{{ 'Hôm nay' if report.range == 'day' else '7 ngày qua' }}</strong>
+{% from "_icons.html" import icon %}
+<div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+  <div class="body-sm muted tabular-nums">
+    Kỳ báo cáo: <strong style="color:var(--text);">{{ 'Hôm nay' if report.range == 'day' else '7 ngày qua' }}</strong>
     (<code>{{ report.from_date }}</code> → <code>{{ report.to_date }}</code>)
   </div>
   <div class="btn-row">
     <a class="btn btn-ghost btn-sm"
        href="/api/v1/reports/children/{{ report.child_id }}/export?format=csv&range={{ report.range }}&date={{ report.to_date }}">
-      Xuất CSV
+      {{ icon("download", 16) }}
+      <span>Xuất CSV</span>
     </a>
     <a class="btn btn-primary btn-sm"
        href="/api/v1/reports/children/{{ report.child_id }}/export?format=pdf&range={{ report.range }}&date={{ report.to_date }}">
-      Xuất PDF
+      {{ icon("download", 16) }}
+      <span>Xuất PDF</span>
     </a>
   </div>
 </div>
 
-<div class="grid-4" style="margin-bottom:16px;">
-  <div class="kpi">
-    <div class="kpi-label">Thời gian sử dụng</div>
-    <div class="kpi-val">{{ report.total_active_minutes }}p</div>
-    <div class="kpi-sub">Hạn mức ngày: {{ report.quota_minutes }} phút</div>
-  </div>
-  <div class="kpi">
-    <div class="kpi-label">Chặn ứng dụng</div>
-    <div class="kpi-val">{{ report.blocked_counts.app }}</div>
-    <div class="kpi-sub">Lần chặn tiến trình</div>
-  </div>
-  <div class="kpi">
-    <div class="kpi-label">Chặn website</div>
-    <div class="kpi-val">{{ report.blocked_counts.domain }}</div>
-    <div class="kpi-sub">Lần chặn DNS</div>
-  </div>
-  <div class="kpi">
-    <div class="kpi-label">Yêu cầu của trẻ</div>
-    <div class="kpi-val">{{ report.requests_summary.pending }}</div>
-    <div class="kpi-sub">Chờ duyệt ({{ report.requests_summary.approved }} đồng ý)</div>
-  </div>
+<!-- 3 Summary Metric Cards (Stitch Screen 5) -->
+<div class="grid-3" style="margin-bottom:16px;">
+  <article class="card" style="gap:4px;">
+    <span class="label-md muted">Tổng giờ dùng máy ({{ 'Hôm nay' if report.range == 'day' else '7 ngày' }})</span>
+    <span class="headline-lg tabular-nums">{{ report.total_active_minutes | minutes_vi }}</span>
+    <span class="body-sm tabular-nums" style="color:var(--primary);">Hạn mức ngày: {{ report.quota_minutes | minutes_vi }}</span>
+  </article>
+
+  <article class="card" style="gap:4px;">
+    <span class="label-md muted">Số lần chặn ứng dụng</span>
+    <span class="headline-lg tabular-nums">{{ report.blocked_counts.app }} lần</span>
+    <span class="body-sm muted">Chặn tiến trình &amp; SHA-256 trên Windows</span>
+  </article>
+
+  <article class="card" style="gap:4px;">
+    <span class="label-md muted">Số lần chặn website (DNS)</span>
+    <span class="headline-lg tabular-nums">{{ report.blocked_counts.domain }} lần</span>
+    <span class="body-sm muted">Đã lọc an toàn qua OpenGuard DNS</span>
+  </article>
 </div>
 
-<!-- Biểu đồ cột phân bổ thời lượng theo giờ (ngày) / theo ngày (tuần) (F3) -->
-<div class="chart-card">
+<!-- Timeline Chart (F3 Bắt buộc) -->
+<div class="chart-card" style="margin-bottom:16px;">
   <div class="chart-header">
-    <strong>
+    <strong class="title-md">
       {% if report.range == 'day' %}
         Biểu đồ thời lượng theo giờ trong ngày (00h – 23h)
       {% else %}
         Biểu đồ thời lượng theo ngày trong tuần (7 ngày)
       {% endif %}
     </strong>
-    <span class="muted">Đơn vị: phút · Hạn mức ngày: {{ report.quota_minutes }}p</span>
+    <span class="body-sm muted tabular-nums">Đơn vị: phút · Hạn mức ngày: {{ report.quota_minutes }}p</span>
   </div>
   {% set max_tl = namespace(sec=60) %}
   {% for slot in report.timeline %}
@@ -71,62 +72,61 @@
   </div>
 </div>
 
-<div class="grid-2" style="margin-bottom:14px;">
-  <div>
-    <h3 style="margin:0 0 10px; font-size:15.5px;">Top 10 ứng dụng sử dụng</h3>
-    {% set max_app = report.top_apps[0].duration_sec if report.top_apps and report.top_apps[0].duration_sec > 0 else 1 %}
-    {% for app in report.top_apps %}
-      <div class="bar-row">
-        <div class="bar-meta">
-          <span><strong>{{ app.app_name }}</strong></span>
-          <span>{{ app.minutes }} phút ({{ app.count }} phiên)</span>
-        </div>
-        <div class="bar-track">
-          <div class="bar-fill" style="width: {{ ((app.duration_sec / max_app) * 100) | round(0) }}%;"></div>
-        </div>
-      </div>
-    {% else %}
-      <p class="muted">Chưa có dữ liệu ứng dụng trong kỳ này.</p>
-    {% endfor %}
-  </div>
+<!-- 2 Parallel Columns: Top 10 Apps & Top 10 Domains (Stitch Screen 5) -->
+<div class="grid-2" style="align-items:start; margin-bottom:16px;">
+  <article class="card no-pad">
+    <header class="card-header-bar">
+      <h3 class="title-md">Top 10 ứng dụng sử dụng nhiều nhất</h3>
+      <span class="label-sm muted">Thời lượng</span>
+    </header>
+    <div class="table-wrap">
+      <table class="ogk-table">
+        <tbody>
+          {% for app in report.top_apps %}
+            <tr>
+              <td>{{ loop.index }}. {{ app.app_name }} <span class="muted">({{ app.count }} phiên)</span></td>
+              <td class="muted tabular-nums" style="text-align:right;">{{ app.minutes | minutes_vi }}</td>
+            </tr>
+          {% else %}
+            <tr><td colspan="2" class="muted">Chưa có dữ liệu ứng dụng trong kỳ này.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </article>
 
-  <div>
-    <h3 style="margin:0 0 10px; font-size:15.5px;">Top 10 tên miền</h3>
-    {% set max_dom = report.top_domains[0].total_count if report.top_domains and report.top_domains[0].total_count > 0 else 1 %}
-    {% for dom in report.top_domains %}
-      <div class="bar-row">
-        <div class="bar-meta">
-          <span><code>{{ dom.domain }}</code></span>
-          <span>{{ dom.total_count }} lượt {% if dom.blocked_count %}(chặn {{ dom.blocked_count }}){% endif %}</span>
-        </div>
-        <div class="bar-track">
-          <div class="bar-fill {% if dom.blocked_count %}danger{% endif %}" style="width: {{ ((dom.total_count / max_dom) * 100) | round(0) }}%;"></div>
-        </div>
-      </div>
-    {% else %}
-      <p class="muted">Chưa có dữ liệu tên miền trong kỳ này.</p>
-    {% endfor %}
-  </div>
+  <article class="card no-pad">
+    <header class="card-header-bar">
+      <h3 class="title-md">Top 10 tên miền truy cập / bị chặn</h3>
+      <span class="label-sm muted">Trạng thái</span>
+    </header>
+    <div class="table-wrap">
+      <table class="ogk-table">
+        <tbody>
+          {% for dom in report.top_domains %}
+            <tr>
+              <td>
+                {{ loop.index }}. <code>{{ dom.domain }}</code>
+                <span class="muted tabular-nums">({{ dom.total_count }} lượt)</span>
+              </td>
+              <td style="text-align:right;">
+                {% if dom.blocked_count %}
+                  <span class="badge sm revoked">Bị chặn ({{ dom.blocked_count }})</span>
+                {% else %}
+                  <span class="badge sm approved">Cho phép</span>
+                {% endif %}
+              </td>
+            </tr>
+          {% else %}
+            <tr><td colspan="2" class="muted">Chưa có dữ liệu tên miền trong kỳ này.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </article>
 </div>
 
-{% if report.recent_blocks %}
-  <h3 style="margin:12px 0 8px; font-size:15.5px;">Các lần chặn gần nhất</h3>
-  <div class="table-wrap">
-    <table>
-      <thead><tr><th>Thời điểm</th><th>Loại</th><th>Đối tượng</th></tr></thead>
-      <tbody>
-        {% for b in report.recent_blocks %}
-          <tr>
-            <td><code>{{ b.ts }}</code></td>
-            <td><span class="badge revoked">{{ 'Ứng dụng' if b.type == 'blocked_app' else 'Website' }}</span></td>
-            <td><code>{{ b.subject }}</code></td>
-          </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-{% endif %}
-
-<div class="alert" style="margin-top:14px; margin-bottom:0; font-size:13px;">
-  <strong>Minh bạch dữ liệu (NT2):</strong> {{ report.data_collection_notice }}
+<div class="alert" style="margin-bottom:16px;">
+  {{ icon("verified_user", 18) }}
+  <span><strong>Minh bạch dữ liệu (NT2):</strong> {{ report.data_collection_notice }}</span>
 </div>

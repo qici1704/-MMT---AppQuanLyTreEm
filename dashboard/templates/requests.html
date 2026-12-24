@@ -1,19 +1,28 @@
+{% from "_icons.html" import icon %}
 {% extends "base.html" %}
-{% block title %}Yêu cầu của trẻ — OpenGuard Kids{% endblock %}
+{% block title %}Duyệt Yêu cầu từ trẻ — OpenGuard Kids{% endblock %}
 {% block content %}
-  <section class="card">
-    <h2 class="card-title">
-      <span>Yêu cầu từ {{ selected_child.name }}</span>
-      <button class="btn btn-ghost btn-sm"
+  <div class="page-header">
+    <div class="page-header-text">
+      <h1 class="headline-lg">Duyệt Yêu cầu từ trẻ</h1>
+      <p class="body-md muted" style="margin:0;">
+        Xem lời nhắn từ <strong>{{ selected_child.name }}</strong> và phản hồi minh bạch (kết quả đẩy ngay về máy trẻ qua WebSocket).
+      </p>
+    </div>
+
+    <div style="display:flex; align-items:center; gap:10px;">
+      <span class="badge warn tabular-nums">
+        {{ pending_requests_count }} yêu cầu đang chờ xử lý
+      </span>
+      <button type="button"
+              class="btn btn-ghost btn-sm"
               hx-get="/dashboard/children/{{ selected_child.id }}/requests-partial"
               hx-target="#requests-container"
               hx-swap="innerHTML">Làm mới</button>
-    </h2>
-    <p class="muted" style="margin-top:0;">
-      Khi bấm <strong>Đồng ý</strong>, hệ thống tự động gửi phản hồi tới Tray của trẻ và cộng giờ hoặc mở khóa tên miền ngay qua WebSocket.
-    </p>
-    <div id="requests-container">
-      {% include "partials/requests_list.html" %}
     </div>
-  </section>
+  </div>
+
+  <div id="requests-container">
+    {% include "partials/requests_list.html" %}
+  </div>
 {% endblock %}

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 import secrets
+import uuid
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, Form, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -14,6 +16,7 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from agent.dns.domain_utils import extract_sld, is_valid_domain, normalize_domain
 from server.audit import record_audit
 from server.config import settings
 from server.db import get_db
@@ -21,6 +24,7 @@ from server.deps import AuthContext, get_client_ip
 from server.models import (
     Child,
     ChildRequest,
+    Device,
     User,
     UserSession,
     format_utc,
@@ -36,6 +40,29 @@ TEMPLATES_DIR = DASHBOARD_DIR / "templates"
 
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 router = APIRouter(prefix="/child", tags=["child-portal"])
+
+
+def _format_minutes_vi(minutes_val: float | int) -> str:
+    total = max(0, int(round(float(minutes_val))))
+    hours, mins = divmod(total, 60)
+    if hours > 0 and mins > 0:
+        return f"{hours} giờ {mins} phút"
+    if hours > 0:
+        return f"{hours} giờ"
+    return f"{mins} phút"
+
+
+templates.env.filters["minutes_vi"] = _format_minutes_vi
+
+CHILD_SCHEDULE_SLOTS = [
+    ("06:00–08:00", 12, 16),
+    ("08:00–11:00", 16, 22),
+    ("11:00–14:00", 22, 28),
+    ("14:00–17:00", 28, 34),
+    ("17:00–20:00", 34, 40),
+    ("20:00–21:00", 40, 42),
+    ("21:00–23:00", 42, 46),
+]
 
 CATEGORY_LABELS_VI: dict[str, str] = {
     "education": "Giáo dục",
@@ -250,6 +277,30 @@ def _policy_summary_view(db: Session, child: Child) -> dict[str, Any]:
     dns_cfg = pol.get("dns", {})
     raw_cats = dns_cfg.get("blocked_categories", []) or []
     blocked_cats_vi = [CATEGORY_LABELS_VI.get(str(c), str(c)) for c in raw_cats]
+
+    sched = pol.get("schedule_7x48") or []
+    weekday_idx = utcnow().weekday()
+    today_mask = sched[weekday_idx] if weekday_idx < len(sched) and len(sched[weekday_idx]) == 48 else ("0" * 48)
+    today_schedule = [
+        {
+            "label": lbl,
+            "allowed": "1" in today_mask[s:e],
+        }
+        for lbl, s, e in CHILD_SCHEDULE_SLOTS
+    ]
+    last_one = today_mask.rfind("1")
+    if last_one != -1:
+        end_slot = last_one + 1
+        curfew_label = f"{end_slot // 2:02d}:{'30' if end_slot % 2 else '00'}"
+    else:
+        curfew_label = "Đang khóa hôm nay"
+
+    active_dev = db.scalar(
+        select(Device)
+        .where(Device.child_id == child.id, Device.revoked_at.is_(None))
+        .order_by(Device.created_at.desc())
+    )
+
     return {
         "policy_version": pol.get("policy_version", 1),
         "updated_by": pol.get("updated_by", ""),
@@ -257,9 +308,30 @@ def _policy_summary_view(db: Session, child: Child) -> dict[str, Any]:
         "weekend_minutes": int(quota.get("weekend_minutes", 120)),
         "safe_search": bool(dns_cfg.get("safe_search", True)),
         "always_allow_domains": list(dns_cfg.get("always_allow_domains", [])),
+        "allowed_domains": list(dns_cfg.get("allowed_domains", [])),
         "blocked_categories_vi": blocked_cats_vi,
         "blocked_domains": list(dns_cfg.get("blocked_domains", [])),
+        "today_schedule": today_schedule,
+        "curfew_label": curfew_label,
+        "primary_device_name": active_dev.device_name if active_dev else "Máy tính của em",
     }
+
+
+def _normalize_child_domain(raw: str) -> str:
+    text = (raw or "").strip()
+    if not text:
+        return ""
+    candidate = text if "://" in text else f"https://{text}"
+    host = urlparse(candidate).hostname or ""
+    if not host:
+        host = text.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0].split(":", 1)[0]
+    cleaned = normalize_domain(host)
+    if not cleaned or "." not in cleaned or not is_valid_domain(cleaned):
+        return ""
+    sld = extract_sld(cleaned)
+    if not sld or "." not in sld or not is_valid_domain(sld):
+        return ""
+    return sld
 
 
 # ---------------- Auth pages for child-view ----------------
@@ -470,5 +542,119 @@ def child_report_partial(
             "range_type": rt,
             "target_date": td,
             "report": report,
+            "policy_summary": _policy_summary_view(db, child),
+            "requests_list": _child_requests_view(db, child.id),
+            "feedback": None,
         },
+    )
+
+
+@router.post("/requests", response_class=HTMLResponse)
+def child_submit_request(
+    request: Request,
+    csrf_token: str = Form(default=""),
+    req_type: str = Form(...),
+    subject: str = Form(...),
+    message: str = Form(default=""),
+    db: Session = Depends(get_db),
+):
+    """Cho phép trẻ gửi 'Xin thêm giờ' hoặc 'Báo trang bị chặn nhầm' ngay từ Cổng trẻ em (NT3)."""
+    auth, child, err_resp = _require_child_auth(request, db)
+    if err_resp:
+        return err_resp
+    assert auth is not None and child is not None
+
+    if not _check_csrf_token(request, auth, csrf_token):
+        return templates.TemplateResponse(
+            request,
+            "child/partials/requests_list.html",
+            {
+                "requests_list": _child_requests_view(db, child.id),
+                "feedback": {"level": "danger", "message": "Thiếu hoặc sai CSRF token."},
+            },
+            status_code=403,
+        )
+
+    cleaned_type = req_type.strip()
+    if cleaned_type not in ("extra_time", "unblock_domain"):
+        return templates.TemplateResponse(
+            request,
+            "child/partials/requests_list.html",
+            {
+                "requests_list": _child_requests_view(db, child.id),
+                "feedback": {"level": "danger", "message": "Loại yêu cầu không hợp lệ."},
+            },
+            status_code=400,
+        )
+
+    if cleaned_type == "extra_time":
+        try:
+            mins = int(subject.strip())
+        except ValueError:
+            mins = 0
+        if mins <= 0 or mins > 240:
+            return templates.TemplateResponse(
+                request,
+                "child/partials/requests_list.html",
+                {
+                    "requests_list": _child_requests_view(db, child.id),
+                    "feedback": {"level": "danger", "message": "Số phút xin thêm phải từ 1 đến 240 phút."},
+                },
+                status_code=400,
+            )
+        final_subject = str(mins)
+    else:
+        sld = _normalize_child_domain(subject)
+        if not sld:
+            return templates.TemplateResponse(
+                request,
+                "child/partials/requests_list.html",
+                {
+                    "requests_list": _child_requests_view(db, child.id),
+                    "feedback": {"level": "danger", "message": "Vui lòng nhập tên miền hợp lệ (ví dụ: khoahoc.edu.vn)."},
+                },
+                status_code=400,
+            )
+        final_subject = sld
+
+    active_dev = db.scalar(
+        select(Device)
+        .where(Device.child_id == child.id, Device.revoked_at.is_(None))
+        .order_by(Device.created_at.desc())
+    )
+    req = ChildRequest(
+        request_id=f"req_{uuid.uuid4().hex[:12]}",
+        child_id=child.id,
+        device_id=active_dev.id if active_dev else None,
+        request_type=cleaned_type,
+        subject=final_subject,
+        message=message.strip(),
+        status="pending",
+        created_at=utcnow(),
+    )
+    db.add(req)
+    db.commit()
+
+    return templates.TemplateResponse(
+        request,
+        "child/partials/requests_list.html",
+        {
+            "requests_list": _child_requests_view(db, child.id),
+            "feedback": {
+                "level": "success",
+                "message": "Đã gửi yêu cầu tới bố/mẹ thành công! Khi có phản hồi, trạng thái sẽ hiện tại đây.",
+            },
+        },
+    )
+
+
+@router.get("/privacy", response_class=HTMLResponse)
+def child_privacy_page(request: Request, db: Session = Depends(get_db)):
+    """Trang 'Ứng dụng này ghi nhận gì về em?' (Stitch Screen 7, NT1/NT2)."""
+    auth = _get_optional_auth(request, db)
+    is_child = auth is not None and auth.user.role == "child-view"
+    return templates.TemplateResponse(
+        request,
+        "child/privacy.html",
+        {"is_child_authenticated": is_child},
     )

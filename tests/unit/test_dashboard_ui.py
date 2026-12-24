@@ -141,10 +141,21 @@ def test_dashboard_full_parent_htmx_flow(client: TestClient):
     csrf = _extract_csrf(r_home.text)
     hx_headers = {"X-CSRF-Token": csrf, "HX-Request": "true"}
 
-    # All 5 tabs render cleanly
-    for tab in ("overview", "policy", "requests", "reports", "data"):
+    # All 4 Stitch sidebar tabs render cleanly, and legacy /dashboard/data redirects to /dashboard/reports#privacy
+    for tab in ("overview", "policy", "requests", "reports"):
         r_tab = client.get(f"/dashboard/{tab}?child_id=ch_01")
         assert r_tab.status_code == 200, f"Tab {tab} failed"
+        assert "Tổng quan &amp; Máy tính" in r_tab.text
+        assert "Thiết lập Luật" in r_tab.text
+        assert "Duyệt Yêu cầu" in r_tab.text
+        assert "Báo cáo &amp; Quyền riêng tư" in r_tab.text
+        if tab == "policy":
+            assert "Nội dung người lớn" not in r_tab.text
+            assert "Cờ bạc" in r_tab.text
+
+    r_legacy_data = client.get("/dashboard/data?child_id=ch_01", follow_redirects=False)
+    assert r_legacy_data.status_code == 303
+    assert r_legacy_data.headers["location"] == "/dashboard/reports?child_id=ch_01#privacy"
 
     # 1. Create 8-char enroll code via HTMX and enroll an Agent
     r_code = client.post(
@@ -168,6 +179,11 @@ def test_dashboard_full_parent_htmx_flow(client: TestClient):
     ).json()
     dev_id = enrolled["device_id"]
     bearer = {"Authorization": f"Bearer {enrolled['access_token']}"}
+
+    # 1b. Switch active device on /dashboard/overview via ?device_id=...
+    r_ov_dev = client.get(f"/dashboard/overview?child_id=ch_01&device_id={dev_id}")
+    assert r_ov_dev.status_code == 200
+    assert "LAPTOP-AN" in r_ov_dev.text
 
     # 2. Issue +15m command from Dashboard
     r_cmd = client.post(
@@ -209,6 +225,39 @@ def test_dashboard_full_parent_htmx_flow(client: TestClient):
     assert agent_pol["quota"]["weekday_minutes"] == 45
     assert agent_pol["apps"]["rules"][0]["name"] == "game.exe"
     assert "example-social.test" in agent_pol["dns"]["blocked_domains"]
+
+    # 3b. Save Policy using interactive 7x7 per-day masks (schedule_day_0..6)
+    custom_day0 = ("0" * 16) + ("1" * 12) + ("0" * 20)
+    r_pol_grid = client.post(
+        "/dashboard/children/ch_01/policy",
+        data={
+            "csrf_token": csrf,
+            "weekday_minutes": "60",
+            "weekend_minutes": "120",
+            "idle_timeout_sec": "300",
+            "grace_period_sec": "60",
+            "offline_max_days": "7",
+            "schedule_day_0": custom_day0,
+            "schedule_day_1": custom_day0,
+            "schedule_day_2": custom_day0,
+            "schedule_day_3": custom_day0,
+            "schedule_day_4": custom_day0,
+            "schedule_day_5": custom_day0,
+            "schedule_day_6": custom_day0,
+            "app_rules_text": "game.exe | | Chặn trong tuần học",
+            "safe_search": "true",
+            "blocked_categories": ["social", "gaming"],
+            "blocked_domains_text": "example-social.test",
+            "allowed_domains_text": "khanacademy.org",
+            "always_allow_domains_text": "111.gov.vn\nedu.vn",
+            "doh_blocklist_text": "dns.google",
+        },
+        headers=hx_headers,
+    )
+    assert r_pol_grid.status_code == 200
+    assert "v3" in r_pol_grid.text
+    agent_pol_v3 = client.get("/api/v1/policy", headers=bearer).json()["policy"]
+    assert agent_pol_v3["schedule_7x48"][0] == custom_day0
 
     # 4. Child submits unblock_domain request -> Parent approves from Dashboard
     req_id = client.post(

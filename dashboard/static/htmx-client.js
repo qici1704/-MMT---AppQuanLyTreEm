@@ -1,6 +1,6 @@
 /**
  * Offline-safe HTMX-compatible partial swapper for LAN/Lab environments (no CDN needed).
- * Supports hx-get, hx-post, hx-delete, hx-target, hx-swap, hx-confirm, and auto X-CSRF-Token.
+ * Supports hx-get, hx-post, hx-delete, hx-target, hx-swap, hx-confirm, submitter values, and X-CSRF-Token.
  */
 (function () {
   function getCsrfToken() {
@@ -81,7 +81,7 @@
     ev.preventDefault();
     var attr = "hx-" + method.toLowerCase();
     var url = form.getAttribute(attr);
-    var formData = new FormData(form);
+    var formData = ev.submitter ? new FormData(form, ev.submitter) : new FormData(form);
     if (method === "GET") {
       var params = new URLSearchParams(formData).toString();
       executeHx(form, "GET", params ? url + "?" + params : url, null);

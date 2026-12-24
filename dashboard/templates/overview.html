@@ -1,99 +1,215 @@
+{% from "_icons.html" import icon %}
 {% extends "base.html" %}
-{% block title %}Thiết bị &amp; Lệnh — OpenGuard Kids{% endblock %}
+{% block title %}Tổng quan &amp; Máy tính của trẻ — OpenGuard Kids{% endblock %}
 {% block content %}
-  {% if selected_child %}
-  <div class="grid-2">
-    <!-- Ghép máy mới -->
-    <section class="card">
-      <h2 class="card-title">Ghép máy Windows mới cho {{ selected_child.name }}</h2>
-      <p class="muted">
-        Tạo mã ghép <strong>8 ký tự</strong> dùng một lần, có hiệu lực trong <strong>10 phút</strong>.
-        Nhập mã này vào Windows Agent trên máy của trẻ.
+  <div class="page-header">
+    <div class="page-header-text">
+      <h1 class="headline-lg">Tổng quan &amp; Máy tính của trẻ</h1>
+      <p class="body-md muted" style="margin:0;">
+        Theo dõi thời gian sử dụng hôm nay, điều khiển khẩn cấp và quản lý thiết bị Windows đã ghép đôi.
       </p>
-      <form hx-post="/dashboard/children/{{ selected_child.id }}/enroll-codes"
-            hx-target="#enroll-code-result"
-            hx-swap="innerHTML">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-        <label class="check-item" style="margin-bottom:10px;">
-          <input type="checkbox" name="consent_accepted" value="true" checked required />
-          <span>Tôi đồng ý cài đặt minh bạch &amp; thu thập siêu dữ liệu tối thiểu (NĐ 13/2023)</span>
-        </label>
-        <div class="field">
-          <input type="text" name="consent_note" placeholder="Ghi chú đồng ý (tùy chọn)" />
-        </div>
-        <button type="submit" class="btn btn-primary" style="width:100%;">
-          Tạo mã ghép 8 ký tự
-        </button>
-      </form>
-      <div id="enroll-code-result"></div>
-    </section>
-
-    <!-- Thêm hồ sơ trẻ mới -->
-    <section class="card">
-      <h2 class="card-title">Thêm hồ sơ trẻ mới</h2>
-      <p class="muted">Hỗ trợ quản lý nhiều trẻ và nhiều máy Windows trong cùng tài khoản phụ huynh.</p>
-      <form method="post" action="/dashboard/children">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-        <div class="field">
-          <label class="field-label">Tên của trẻ</label>
-          <input type="text" name="name" required placeholder="Ví dụ: Bé Minh" />
-        </div>
-        <div class="field">
-          <label class="field-label">Nhóm tuổi (áp luật mặc định)</label>
-          <select name="age_group">
-            <option value="6-11">6 – 11 tuổi (chặn cao + SafeSearch)</option>
-            <option value="12-15">12 – 15 tuổi</option>
-            <option value="16-17">16 – 17 tuổi</option>
-          </select>
-        </div>
-        <div class="grid-2">
-          <div class="field">
-            <label class="field-label">Tài khoản xem báo cáo (tùy chọn)</label>
-            <input type="text" name="child_username" placeholder="vd: minh_view" />
-          </div>
-          <div class="field">
-            <label class="field-label">Mật khẩu tài khoản trẻ</label>
-            <input type="password" name="child_password" minlength="10" placeholder="Tối thiểu 10 ký tự (F5)" />
-          </div>
-        </div>
-        <button type="submit" class="btn btn-ghost" style="width:100%;">Tạo hồ sơ trẻ</button>
-      </form>
-    </section>
+    </div>
   </div>
 
-  <!-- Danh sách thiết bị & điều khiển từ xa -->
-  <section class="card">
-    <h2 class="card-title">
-      <span>Thiết bị của {{ selected_child.name }} &amp; Điều khiển khẩn</span>
-      <button class="btn btn-ghost btn-sm"
-              hx-get="/dashboard/children/{{ selected_child.id }}/devices-partial"
-              hx-target="#devices-container"
-              hx-swap="innerHTML">Làm mới</button>
-    </h2>
-    <div id="cmd-feedback"></div>
-    <div id="devices-container">
-      {% include "partials/devices_list.html" %}
+  {% if selected_child %}
+  <div class="grid-12">
+    <!-- Left Column: Child PC Status + Emergency Controls (Stitch Screen 2) -->
+    <div class="col-7">
+      <article class="card">
+        {% if primary_device %}
+          <header style="display:flex; align-items:flex-start; justify-content:space-between; gap:12px;">
+            <div style="display:flex; align-items:center; gap:12px;">
+              <div style="width:48px; height:48px; border-radius:var(--radius-md); background:var(--surface); color:var(--primary); display:flex; align-items:center; justify-content:center; flex-shrink:0;">
+                {{ icon("computer", 26) }}
+              </div>
+              <div style="display:flex; flex-direction:column; gap:4px;">
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                  <h2 class="headline-md">{{ primary_device.device_name }}</h2>
+                  {% if primary_device.status == 'revoked' %}
+                    <span class="badge revoked" role="status"><span class="badge-dot"></span>Đã thu hồi</span>
+                  {% elif primary_device.ws_online %}
+                    <span class="badge online" role="status"><span class="badge-dot"></span>Online</span>
+                  {% elif primary_device.sync_stale %}
+                    <span class="badge warn" role="status"><span class="badge-dot"></span>Mất đồng bộ</span>
+                  {% else %}
+                    <span class="badge offline" role="status"><span class="badge-dot"></span>Offline</span>
+                  {% endif %}
+                </div>
+                <p class="body-sm muted tabular-nums" style="margin:0;">
+                  {{ primary_device.os_version or 'Windows' }} • Chính sách đang áp dụng:
+                  <strong style="color:var(--text);">v{{ primary_device.last_policy_version }}</strong>
+                  (Đồng bộ gần nhất: {{ primary_device.last_seen_at or 'chưa có' }})
+                </p>
+              </div>
+            </div>
+            {% if devices|length > 1 %}
+              <select aria-label="Chọn máy tính điều khiển"
+                      class="profile-select"
+                      style="padding:6px 10px; width:auto; max-width:190px; font-size:13px;"
+                      onchange="window.location.href='/dashboard/overview?child_id={{ selected_child.id }}&device_id='+encodeURIComponent(this.value);">
+                {% for d in devices %}
+                  <option value="{{ d.device_id }}" {% if d.device_id == primary_device.device_id %}selected{% endif %}>
+                    {{ d.device_name }}
+                  </option>
+                {% endfor %}
+              </select>
+            {% endif %}
+          </header>
+        {% else %}
+          <header style="display:flex; align-items:center; gap:12px;">
+            <div style="width:48px; height:48px; border-radius:var(--radius-md); background:var(--surface); color:var(--primary); display:flex; align-items:center; justify-content:center; flex-shrink:0;">
+              {{ icon("computer", 26) }}
+            </div>
+            <div>
+              <h2 class="headline-md">{{ selected_child.name }} chưa có máy tính nào</h2>
+              <p class="body-sm muted" style="margin:4px 0 0;">
+                Tạo mã ghép 8 ký tự ở khung bên phải và nhập vào OpenGuard Kids Agent trên máy Windows của trẻ.
+              </p>
+            </div>
+          </header>
+        {% endif %}
+
+        <!-- Daily Usage Progress -->
+        <div class="surface-box lg" style="display:flex; flex-direction:column; gap:10px;">
+          <div style="display:flex; align-items:baseline; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+            <span class="title-md">Thời gian sử dụng hôm nay</span>
+            <span class="label-lg tabular-nums" style="color:var(--primary);">
+              Đã dùng {{ usage_summary.used_label }} / {{ usage_summary.quota_label }}
+            </span>
+          </div>
+
+          <div class="progress-track" role="progressbar" aria-valuenow="{{ usage_summary.pct }}" aria-valuemin="0" aria-valuemax="100" aria-label="Tiến độ thời gian sử dụng hôm nay">
+            <div class="progress-fill {% if usage_summary.pct >= 90 %}danger{% endif %}" style="width:{{ usage_summary.pct }}%;"></div>
+          </div>
+
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+            <span class="body-sm muted tabular-nums">
+              Còn lại: <strong style="color:var(--text);">{{ usage_summary.remaining_label }}</strong>
+            </span>
+            <span class="body-sm muted tabular-nums">
+              {{ usage_summary.pct }}% hạn mức hôm nay
+            </span>
+          </div>
+        </div>
+
+        <!-- Emergency Controls -->
+        <div style="display:flex; flex-direction:column; gap:12px; padding-top:12px; border-top:1px solid var(--outline-variant);">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+            <h3 class="title-md">Điều khiển khẩn cấp</h3>
+            <span class="badge online" role="status">
+              {{ icon("verified", 14) }}
+              <span>{% if primary_device and primary_device.ws_online %}Kết nối WebSocket trực tiếp (&lt; 5s){% else %}Xếp hàng chờ Heartbeat (≤ 60s){% endif %}</span>
+            </span>
+          </div>
+
+          <div id="cmd-feedback"></div>
+
+          {% if primary_device and primary_device.status == 'active' %}
+          <div class="btn-row">
+            <button type="button"
+                    class="btn btn-danger"
+                    hx-post="/dashboard/devices/{{ primary_device.device_id }}/command?cmd_type=lock_now&child_id={{ selected_child.id }}"
+                    hx-target="#cmd-feedback"
+                    hx-swap="innerHTML">
+              {{ icon("lock", 18) }}
+              <span>Khóa máy ngay</span>
+            </button>
+
+            <button type="button"
+                    class="btn btn-ghost"
+                    hx-post="/dashboard/devices/{{ primary_device.device_id }}/command?cmd_type=unlock&child_id={{ selected_child.id }}"
+                    hx-target="#cmd-feedback"
+                    hx-swap="innerHTML">
+              {{ icon("lock_open", 18) }}
+              <span>Mở khóa</span>
+            </button>
+
+            <button type="button"
+                    class="btn btn-secondary"
+                    hx-post="/dashboard/devices/{{ primary_device.device_id }}/command?cmd_type=add_time&minutes=15&child_id={{ selected_child.id }}"
+                    hx-target="#cmd-feedback"
+                    hx-swap="innerHTML">
+              {{ icon("more_time", 18) }}
+              <span>+15 phút</span>
+            </button>
+          </div>
+          {% else %}
+          <p class="body-sm muted" style="margin:0;">
+            Hãy ghép đôi ít nhất một máy tính đang hoạt động để sử dụng điều khiển khẩn cấp.
+          </p>
+          {% endif %}
+        </div>
+      </article>
     </div>
-  </section>
+
+    <!-- Right Column: Pair New PC + Paired Devices List -->
+    <div class="col-5">
+      <!-- Pair New PC Card -->
+      <article class="card">
+        <header style="display:flex; flex-direction:column; gap:4px;">
+          <h2 class="title-lg">Ghép đôi máy tính mới</h2>
+          <p class="body-sm muted" style="margin:0;">
+            Tạo mã dùng một lần (hiệu lực 10 phút) để kết nối Windows Agent cho <strong>{{ selected_child.name }}</strong>.
+          </p>
+        </header>
+
+        <div id="enroll-code-result">
+          <div class="enroll-code-box">
+            <span class="label-md muted">Mã ghép đôi dùng một lần</span>
+            <div class="enroll-code">--------</div>
+            <span class="body-sm muted">Nhấn nút bên dưới để tạo mã ghép 8 ký tự</span>
+          </div>
+        </div>
+
+        <form hx-post="/dashboard/children/{{ selected_child.id }}/enroll-codes"
+              hx-target="#enroll-code-result"
+              hx-swap="innerHTML"
+              style="display:flex; flex-direction:column; gap:12px;">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+          <label class="check-row body-sm">
+            <input type="checkbox" name="consent_accepted" value="true" checked required />
+            <span>Đồng ý cài đặt minh bạch &amp; tối thiểu dữ liệu (NĐ 13/2023)</span>
+          </label>
+          <input type="text" name="consent_note" placeholder="Ghi chú thiết bị / người cài (tùy chọn)" />
+          <button type="submit" class="btn btn-primary btn-full">
+            {{ icon("qr_code_2", 18) }}
+            <span>Tạo mã ghép 8 ký tự</span>
+          </button>
+        </form>
+      </article>
+
+      <!-- Paired Devices List -->
+      <article class="card">
+        <header style="display:flex; align-items:center; justify-content:space-between; gap:12px;">
+          <h2 class="title-lg">Máy tính đã ghép</h2>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span class="label-md muted tabular-nums">{{ devices|length }} thiết bị</span>
+            <button type="button"
+                    class="btn btn-ghost btn-sm"
+                    hx-get="/dashboard/children/{{ selected_child.id }}/devices-partial"
+                    hx-target="#devices-container"
+                    hx-swap="innerHTML">Làm mới</button>
+          </div>
+        </header>
+
+        <div id="devices-container">
+          {% include "partials/devices_list.html" %}
+        </div>
+      </article>
+    </div>
+  </div>
   {% else %}
-  <section class="card">
-    <h2 class="card-title">Tạo hồ sơ trẻ đầu tiên</h2>
-    <form method="post" action="/dashboard/children">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-      <div class="field">
-        <label class="field-label">Tên của trẻ</label>
-        <input type="text" name="name" required placeholder="Bé An" />
-      </div>
-      <div class="field">
-        <label class="field-label">Nhóm tuổi</label>
-        <select name="age_group">
-          <option value="6-11">6 – 11 tuổi</option>
-          <option value="12-15">12 – 15 tuổi</option>
-          <option value="16-17">16 – 17 tuổi</option>
-        </select>
-      </div>
-      <button type="submit" class="btn btn-primary">Tạo hồ sơ</button>
-    </form>
-  </section>
+  <article class="card">
+    <h2 class="title-lg">Chưa có hồ sơ trẻ nào</h2>
+    <p class="body-md muted" style="margin:0;">
+      Bắt đầu bằng cách tạo hồ sơ đầu tiên cho con bạn.
+    </p>
+    <div>
+      <button type="button" class="btn btn-primary" onclick="document.getElementById('add-child-dialog').showModal()">
+        {{ icon("add", 18) }}
+        <span>Tạo hồ sơ trẻ đầu tiên</span>
+      </button>
+    </div>
+  </article>
   {% endif %}
 {% endblock %}
