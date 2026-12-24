@@ -60,11 +60,11 @@ SCHEDULE_SLOTS = [
     ("21:00–23:00", 42, 46),
 ]
 CATEGORY_OPTIONS = [
-    ("gambling", "Cờ bạc"),
+    ("adult_sim", "Không phù hợp lứa tuổi"),
     ("social", "Mạng xã hội"),
     ("gaming", "Trò chơi"),
     ("entertainment", "Video / Giải trí"),
-    ("uncategorized", "Khác (Proxy / VPN)"),
+    ("uncategorized", "Chưa phân loại"),
 ]
 
 

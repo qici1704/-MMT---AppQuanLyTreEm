@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import logging
 import os
@@ -34,6 +35,22 @@ _PROTECTED_SYSTEM_NAMES: frozenset[str] = frozenset(
         "conhost.exe",
     }
 )
+
+
+def get_foreground_app_name() -> str:
+    """Lấy tên tiến trình của cửa sổ đang hoạt động (NT2: chỉ tên tiến trình, không đọc tiêu đề cửa sổ)."""
+    try:
+        user32 = ctypes.windll.user32
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd:
+            return ""
+        pid = ctypes.c_ulong(0)
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if pid.value <= 4:
+            return ""
+        return str(psutil.Process(pid.value).name() or "").strip()
+    except (AttributeError, OSError, psutil.Error):
+        return ""
 
 
 def compute_file_sha256(path: Path) -> str:
@@ -113,19 +130,39 @@ class AppBlocker:
                 return sha_rules[digest]
         return None
 
+    @staticmethod
+    def _is_tray_process(proc: Any) -> bool:
+        try:
+            cmdline = " ".join(proc.cmdline()).lower()
+            return ("agent.tray" in cmdline) or ("tray_app.py" in cmdline)
+        except (AttributeError, psutil.Error, OSError):
+            return False
+
     def _is_allowed(
         self,
+        proc: Any,
         proc_name: str,
         exe_path: str | None,
-        allowed_names: set[str],
-        allowed_shas: set[str],
+        allow_rules: list[tuple[str, str]],
     ) -> bool:
-        if proc_name in _PROTECTED_SYSTEM_NAMES or proc_name in allowed_names:
+        if proc_name in _PROTECTED_SYSTEM_NAMES or self._is_tray_process(proc):
             return True
-        if allowed_shas and exe_path:
-            digest = self.get_exe_sha256(exe_path)
-            if digest and digest in allowed_shas:
+        digest: str | None = None
+        for r_name, r_sha in allow_rules:
+            if r_name and r_sha:
+                if proc_name != r_name:
+                    continue
+                if digest is None and exe_path:
+                    digest = self.get_exe_sha256(exe_path)
+                if digest and digest == r_sha:
+                    return True
+            elif r_name and proc_name == r_name:
                 return True
+            elif r_sha:
+                if digest is None and exe_path:
+                    digest = self.get_exe_sha256(exe_path)
+                if digest and digest == r_sha:
+                    return True
         return False
 
     def scan_and_enforce(
@@ -151,8 +188,7 @@ class AppBlocker:
 
         name_block_rules: dict[str, dict[str, Any]] = {}
         sha_block_rules: dict[str, dict[str, Any]] = {}
-        allowed_names: set[str] = set()
-        allowed_shas: set[str] = set()
+        allow_rules: list[tuple[str, str]] = []
 
         for rule in rules:
             if not isinstance(rule, dict):
@@ -165,11 +201,8 @@ class AppBlocker:
                     name_block_rules[r_name] = rule
                 if r_sha:
                     sha_block_rules[r_sha] = rule
-            elif action == "allow":
-                if r_name:
-                    allowed_names.add(r_name)
-                if r_sha:
-                    allowed_shas.add(r_sha)
+            elif action == "allow" and (r_name or r_sha):
+                allow_rules.append((r_name, r_sha))
 
         if mode == "blocklist" and not name_block_rules and not sha_block_rules:
             return []
@@ -196,7 +229,7 @@ class AppBlocker:
                         proc_name, exe_path, name_block_rules, sha_block_rules
                     )
                     if matched_rule is None and not self._is_allowed(
-                        proc_name, exe_path, allowed_names, allowed_shas
+                        proc, proc_name, exe_path, allow_rules
                     ):
                         matched_rule = {
                             "name": raw_name,

@@ -21,6 +21,7 @@ import servicemanager
 import win32event
 import win32service
 import win32serviceutil
+import win32ts
 
 from .api_client import (
     ApiClient,
@@ -28,7 +29,7 @@ from .api_client import (
     DeviceRevokedError,
     PolicyIntegrityError,
 )
-from .app_blocker import AppBlocker
+from .app_blocker import AppBlocker, get_foreground_app_name
 from .config import AgentConfig, load_config
 from .ipc_server import IpcServer
 from .lock_manager import LockManager
@@ -102,6 +103,9 @@ class AgentRunner:
         ws_client: WsClient | None = None,
         dns_proxy: DnsProxyProtocol | None = None,
         enable_ws: bool = True,
+        foreground_app_fn: Callable[[], str] | None = None,
+        app_usage_flush_sec: float = 60.0,
+        wait_for_user_session: bool = False,
     ) -> None:
         self.config = config
         self._owns_storage = storage is None
@@ -128,14 +132,26 @@ class AgentRunner:
         self._last_app_scan_at: float = 0.0
         self._last_time_status: TimeStatus | None = None
         self._dns_relaxed_for_offline = False
+        self._dns_policy_synced = False
+        self._wait_for_user_session = wait_for_user_session
+        self._foreground_app_fn = foreground_app_fn or get_foreground_app_name
+        self._app_usage_flush_sec = max(1.0, float(app_usage_flush_sec))
+        self._tray_active_app: str | None = None
+        self._tray_active_app_at: float = 0.0
+        self._active_app: str = ""
+        self._active_app_started_mono: float | None = None
+        self._active_app_ctx: tuple[str, str, str] | None = None
         self.stop_reason: str = ""
         self.agent_state: str = "starting"
 
-        self.time_tracker = time_tracker or TimeTracker(self.storage)
+        self.time_tracker = time_tracker or TimeTracker(
+            self.storage, max_tick_sec=max(10.0, tick_interval_sec * 10.0)
+        )
         self.ipc_server = IpcServer(
             pipe_name=config.pipe_name,
             on_tray_alive=self.mark_tray_alive,
             on_tray_idle=self.time_tracker.update_tray_idle,
+            on_active_app=self.update_tray_active_app,
             status_provider=self.get_status,
             request_handler=self._handle_tray_request,
         )
@@ -183,6 +199,7 @@ class AgentRunner:
         dns_cfg = policy.get("dns")
         if isinstance(dns_cfg, dict):
             self._dns_relaxed_for_offline = False
+            self._dns_policy_synced = True
             self.dns_proxy.update_policy(
                 dns_cfg,
                 str(policy.get("policy_id", "")),
@@ -193,6 +210,7 @@ class AgentRunner:
         if self.dns_proxy is None or self._dns_relaxed_for_offline:
             return
         self._dns_relaxed_for_offline = True
+        self._dns_policy_synced = False
         self.dns_proxy.update_policy(
             {
                 "safe_search": False,
@@ -369,10 +387,112 @@ class AgentRunner:
         with self._lock:
             self._last_tray_alive = time.monotonic()
 
+    def update_tray_active_app(self, app_name: str) -> None:
+        with self._lock:
+            self._tray_active_app = app_name.strip()
+            self._tray_active_app_at = time.monotonic()
+
+    def _current_foreground_app(self, now: float) -> str:
+        with self._lock:
+            if self._tray_active_app is not None and (now - self._tray_active_app_at) <= 30.0:
+                return self._tray_active_app
+        try:
+            return str(self._foreground_app_fn() or "").strip()
+        except Exception:
+            return ""
+
+    def _flush_active_app(self, now: float) -> None:
+        if not self._active_app or self._active_app_started_mono is None or self._active_app_ctx is None:
+            self._active_app = ""
+            self._active_app_started_mono = None
+            return
+        elapsed = int(round(max(0.0, now - self._active_app_started_mono)))
+        device_id, child_id, policy_id = self._active_app_ctx
+        if elapsed >= 1:
+            self.storage.enqueue_event(
+                {
+                    "ts": utc_now_iso(),
+                    "device_id": device_id,
+                    "child_id": child_id,
+                    "type": "app_stop",
+                    "subject": self._active_app,
+                    "duration_sec": elapsed,
+                    "policy_id": policy_id,
+                }
+            )
+        self._active_app = ""
+        self._active_app_started_mono = None
+
+    def _track_app_usage(
+        self,
+        now: float,
+        is_active: bool,
+        device_id: str,
+        child_id: str,
+        policy_id: str,
+    ) -> None:
+        if not is_active:
+            self._flush_active_app(now)
+            return
+
+        current_app = self._current_foreground_app(now)
+        if not current_app:
+            self._flush_active_app(now)
+            return
+
+        if current_app != self._active_app:
+            self._flush_active_app(now)
+            self._active_app = current_app
+            self._active_app_started_mono = now
+            self._active_app_ctx = (device_id, child_id, policy_id)
+            self.storage.enqueue_event(
+                {
+                    "ts": utc_now_iso(),
+                    "device_id": device_id,
+                    "child_id": child_id,
+                    "type": "app_start",
+                    "subject": current_app,
+                    "duration_sec": 0,
+                    "policy_id": policy_id,
+                }
+            )
+            return
+
+        if (
+            self._active_app_started_mono is not None
+            and (now - self._active_app_started_mono) >= self._app_usage_flush_sec
+        ):
+            elapsed = int(round(now - self._active_app_started_mono))
+            self._active_app_started_mono = now
+            self._active_app_ctx = (device_id, child_id, policy_id)
+            if elapsed >= 1:
+                self.storage.enqueue_event(
+                    {
+                        "ts": utc_now_iso(),
+                        "device_id": device_id,
+                        "child_id": child_id,
+                        "type": "app_stop",
+                        "subject": current_app,
+                        "duration_sec": elapsed,
+                        "policy_id": policy_id,
+                    }
+                )
+
     def is_tray_timed_out(self, now: float | None = None) -> bool:
         if not self.require_tray:
             return False
         current = time.monotonic() if now is None else now
+        if self._wait_for_user_session:
+            try:
+                no_console = win32ts.WTSGetActiveConsoleSessionId() == 0xFFFFFFFF
+            except Exception:
+                no_console = False
+            if no_console or self.time_tracker._is_locked_now():
+                with self._lock:
+                    self._started_at = current
+                    if self._last_tray_alive is not None:
+                        self._last_tray_alive = current
+                return False
         with self._lock:
             ref = (
                 self._last_tray_alive
@@ -392,12 +512,14 @@ class AgentRunner:
         state = self.storage.get_device_state()
         policy_entry = self.storage.get_policy()
         remaining_sec: int | None = None
+        quota_limit_sec: int | None = None
         if self._last_time_status is not None:
             remaining_sec = self._last_time_status.remaining_sec
+            quota_limit_sec = self._last_time_status.quota_limit_sec
         elif state is not None and not state["revoked"] and policy_entry is not None:
-            remaining_sec = self.time_tracker.peek_status(
-                policy_entry["policy"]
-            ).remaining_sec
+            peeked = self.time_tracker.peek_status(policy_entry["policy"])
+            remaining_sec = peeked.remaining_sec
+            quota_limit_sec = peeked.quota_limit_sec
         override_report_url = str(getattr(self.config, "child_report_url", "") or "").strip()
         child_report_url = override_report_url or build_child_report_url(
             self.config.server_url
@@ -409,6 +531,7 @@ class AgentRunner:
             "policy_version": policy_entry["policy_version"] if policy_entry else 0,
             "offline_mode": self._is_offline_expired() if state else False,
             "remaining_sec": remaining_sec,
+            "quota_limit_sec": quota_limit_sec,
             "locked": self.lock_manager.is_locked,
             "in_grace_period": self.lock_manager.in_grace_period,
             "clock_tamper_detected": self.time_tracker.clock_tamper_detected,
@@ -453,7 +576,11 @@ class AgentRunner:
                 self.time_tracker.sync_server_time(str(hb["server_time"]))
 
             latest_version = int(hb.get("latest_policy_version", local_version))
-            if latest_version > local_version:
+            if (
+                latest_version > local_version
+                or self._dns_relaxed_for_offline
+                or (self.dns_proxy is not None and not self._dns_policy_synced)
+            ):
                 policy = self.api_client.fetch_policy()
                 self._sync_dns_policy(policy)
 
@@ -477,16 +604,19 @@ class AgentRunner:
         current = time.monotonic() if now is None else now
         state = self.storage.get_device_state()
         if state is None:
+            self._flush_active_app(current)
             self.agent_state = "unpaired"
             self.lock_manager.reset()
             self._last_time_status = None
             return
         if state["revoked"]:
+            self._flush_active_app(current)
             self.agent_state = "revoked"
             self.lock_manager.reset()
             self._last_time_status = None
             return
         if self._is_offline_expired():
+            self._flush_active_app(current)
             self.agent_state = "offline_expired"
             self.lock_manager.reset()
             self._relax_dns_policy()
@@ -500,6 +630,15 @@ class AgentRunner:
         policy = policy_entry["policy"]
         status = self.time_tracker.tick(policy)
         self._last_time_status = status
+        self._track_app_usage(
+            current,
+            is_active=not status.is_idle
+            and not status.is_session_locked
+            and not self.lock_manager.is_locked,
+            device_id=state["device_id"],
+            child_id=state["child_id"],
+            policy_id=str(policy_entry["policy_id"]),
+        )
         self.lock_manager.evaluate(
             status, policy, state["device_id"], state["child_id"]
         )
@@ -566,6 +705,7 @@ class AgentRunner:
         self._stop_event.set()
 
     def close(self) -> None:
+        self._flush_active_app(time.monotonic())
         if self.ws_client is not None and self._owns_ws:
             self.ws_client.stop()
         if self.dns_proxy is not None:
@@ -585,7 +725,7 @@ def _build_dns_proxy(cfg: AgentConfig) -> DnsProxyProtocol | None:
         return None
     from agent.dns.proxy import DnsProxy
 
-    return DnsProxy(host=cfg.dns_host, port=cfg.dns_port)
+    return DnsProxy(host=cfg.dns_host, port=cfg.dns_port, event_dedupe_sec=2.0)
 
 
 class OpenGuardKidsService(win32serviceutil.ServiceFramework):
@@ -609,10 +749,11 @@ class OpenGuardKidsService(win32serviceutil.ServiceFramework):
 
     def SvcOtherEx(self, control: int, event_type: int, _data: Any) -> None:
         if control == win32service.SERVICE_CONTROL_SESSIONCHANGE and self._runner is not None:
-            # 7 = WTS_SESSION_LOCK, 8 = WTS_SESSION_UNLOCK
-            if event_type == 7:
+            # 2=CONSOLE_DISCONNECT, 4=REMOTE_DISCONNECT, 6=SESSION_LOGOFF, 7=SESSION_LOCK
+            if event_type in (2, 4, 6, 7):
                 self._runner.set_session_locked(True)
-            elif event_type == 8:
+            # 1=CONSOLE_CONNECT, 3=REMOTE_CONNECT, 5=SESSION_LOGON, 8=SESSION_UNLOCK
+            elif event_type in (1, 3, 5, 8):
                 self._runner.set_session_locked(False)
 
     def SvcStop(self) -> None:
@@ -633,6 +774,7 @@ class OpenGuardKidsService(win32serviceutil.ServiceFramework):
             apply_acl=True,
             require_tray=True,
             dns_proxy=_build_dns_proxy(cfg),
+            wait_for_user_session=True,
         )
         try:
             self._runner.run_forever()

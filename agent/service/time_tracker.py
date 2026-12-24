@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import ctypes.wintypes as wt
 import logging
+import threading
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone, tzinfo
 from typing import Any, Callable
@@ -135,9 +136,11 @@ class TimeTracker:
         local_tz: tzinfo | None = None,
         clock_drift_warn_sec: int = CLOCK_DRIFT_WARN_SEC,
         initial_server_time: str | None = None,
+        max_tick_sec: float | None = None,
     ) -> None:
         import time
 
+        self._lock = threading.RLock()
         self.storage = storage
         self._monotonic_fn = monotonic_fn or time.monotonic
         self._wall_clock_fn = wall_clock_fn or (lambda: datetime.now(timezone.utc))
@@ -145,6 +148,7 @@ class TimeTracker:
         self._session_locked_fn = session_locked_fn or is_windows_session_locked
         self._local_tz = local_tz
         self.clock_drift_warn_sec = clock_drift_warn_sec
+        self._max_tick_sec = max_tick_sec
 
         now_mono = self._monotonic_fn()
         now_wall = self._ensure_utc(self._wall_clock_fn())
@@ -152,14 +156,30 @@ class TimeTracker:
         self._last_wall = now_wall
         self._pending_sec = 0.0
 
-        base_utc = parse_utc_iso(initial_server_time) if initial_server_time else now_wall
+        self._tamper_active = False
+        self._tamper_latched = False
+
+        if initial_server_time:
+            base_utc = parse_utc_iso(initial_server_time)
+        else:
+            base_utc = now_wall
+            state = self.storage.get_device_state()
+            if state and state.get("last_sync_at"):
+                try:
+                    last_sync_dt = parse_utc_iso(str(state["last_sync_at"]))
+                    if now_wall < last_sync_dt - timedelta(seconds=self.clock_drift_warn_sec):
+                        base_utc = last_sync_dt
+                        self._record_tamper(
+                            "đồng hồ hệ thống lùi trước mốc đồng bộ gần nhất",
+                            still_drifted=True,
+                        )
+                except ValueError:
+                    pass
         self._trusted_utc = base_utc
         self._trusted_mono = now_mono
 
         self._bonus_date = ""
         self._bonus_sec = 0
-        self._tamper_active = False
-        self._tamper_latched = False
         self._scm_session_locked: bool | None = None
         self._tray_idle_sec: float | None = None
         self._tray_idle_at_mono: float | None = None
@@ -311,44 +331,53 @@ class TimeTracker:
 
     def peek_status(self, policy: dict[str, Any]) -> TimeStatus:
         """Xem trạng thái quota/lịch hiện tại mà không cộng thêm giây."""
-        now_mono = self._monotonic_fn()
-        local_dt = self._to_local(self.trusted_utc_now(now_mono))
-        logical_date = local_dt.strftime("%Y-%m-%d")
-        used_sec = self.storage.get_quota_used(logical_date)
-        idle_timeout = int((policy.get("quota") or {}).get("idle_timeout_sec", 300))
-        is_idle = self._current_idle_seconds(now_mono) >= idle_timeout
-        is_locked = self._is_locked_now()
-        return self._build_status(policy, local_dt, used_sec, is_idle, is_locked)
+        with self._lock:
+            now_mono = self._monotonic_fn()
+            local_dt = self._to_local(self.trusted_utc_now(now_mono))
+            logical_date = local_dt.strftime("%Y-%m-%d")
+            used_sec = self.storage.get_quota_used(logical_date)
+            idle_timeout = int((policy.get("quota") or {}).get("idle_timeout_sec", 300))
+            is_idle = self._current_idle_seconds(now_mono) >= idle_timeout
+            is_locked = self._is_locked_now()
+            return self._build_status(policy, local_dt, used_sec, is_idle, is_locked)
 
     def tick(self, policy: dict[str, Any]) -> TimeStatus:
         """Cập nhật thời gian sử dụng thực tế trong 1 chu kỳ dựa trên monotonic clock."""
-        now_mono = self._monotonic_fn()
-        dt_mono = max(0.0, now_mono - self._last_mono)
-        self._last_mono = now_mono
+        with self._lock:
+            now_mono = self._monotonic_fn()
+            dt_mono = max(0.0, now_mono - self._last_mono)
+            self._last_mono = now_mono
 
-        self._check_wall_clock_tamper(now_mono, dt_mono)
+            self._check_wall_clock_tamper(now_mono, dt_mono)
 
-        local_dt = self._to_local(self.trusted_utc_now(now_mono))
-        logical_date = local_dt.strftime("%Y-%m-%d")
-        if self._bonus_date and self._bonus_date != logical_date:
-            self._bonus_date = logical_date
-            self._bonus_sec = 0
+            local_dt = self._to_local(self.trusted_utc_now(now_mono))
+            logical_date = local_dt.strftime("%Y-%m-%d")
+            if self._bonus_date and self._bonus_date != logical_date:
+                self._bonus_date = logical_date
+                self._bonus_sec = 0
 
-        quota_cfg = policy.get("quota") or {}
-        idle_timeout = int(quota_cfg.get("idle_timeout_sec", 300))
-        idle_sec = self._current_idle_seconds(now_mono)
-        is_idle = idle_sec >= idle_timeout
-        is_session_locked = self._is_locked_now()
+            quota_cfg = policy.get("quota") or {}
+            idle_timeout = int(quota_cfg.get("idle_timeout_sec", 300))
+            idle_sec = self._current_idle_seconds(now_mono)
+            is_idle = idle_sec >= idle_timeout
+            is_session_locked = self._is_locked_now()
 
-        if not is_session_locked and not is_idle and dt_mono > 0:
-            self._pending_sec += dt_mono
-            whole_sec = int(self._pending_sec)
-            if whole_sec > 0:
-                self._pending_sec -= whole_sec
-                used_sec = self.storage.add_quota_used(whole_sec, logical_date)
+            # Bỏ qua bước nhảy monotonic bất thường (ví dụ máy vừa thức dậy từ Sleep/Hibernate).
+            counted_dt = (
+                0.0
+                if (self._max_tick_sec is not None and dt_mono > self._max_tick_sec)
+                else dt_mono
+            )
+
+            if not is_session_locked and not is_idle and counted_dt > 0:
+                self._pending_sec += counted_dt
+                whole_sec = int(self._pending_sec)
+                if whole_sec > 0:
+                    self._pending_sec -= whole_sec
+                    used_sec = self.storage.add_quota_used(whole_sec, logical_date)
+                else:
+                    used_sec = self.storage.get_quota_used(logical_date)
             else:
                 used_sec = self.storage.get_quota_used(logical_date)
-        else:
-            used_sec = self.storage.get_quota_used(logical_date)
 
-        return self._build_status(policy, local_dt, used_sec, is_idle, is_session_locked)
+            return self._build_status(policy, local_dt, used_sec, is_idle, is_session_locked)

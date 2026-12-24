@@ -17,6 +17,7 @@ import pystray
 from PIL import Image, ImageDraw
 
 from agent.dns.domain_utils import extract_sld, is_valid_domain, normalize_domain
+from agent.service.app_blocker import get_foreground_app_name
 from agent.service.config import PIPE_NAME
 from agent.service.ipc_server import send_pipe_request
 from agent.service.time_tracker import get_idle_seconds
@@ -312,7 +313,11 @@ class TrayApp:
     def send_alive_once(self) -> dict[str, Any] | None:
         try:
             resp = self._send_fn(
-                {"op": "tray_alive", "idle_sec": get_idle_seconds()},
+                {
+                    "op": "tray_alive",
+                    "idle_sec": get_idle_seconds(),
+                    "active_app": get_foreground_app_name(),
+                },
                 self.pipe_name,
             )
         except Exception as exc:
@@ -787,9 +792,11 @@ class TrayApp:
 
         # Progress bar canvas
         rem_sec = status.get("remaining_sec") if isinstance(status, dict) else None
+        limit_sec = status.get("quota_limit_sec") if isinstance(status, dict) else None
+        denom = float(limit_sec) if isinstance(limit_sec, (int, float)) and limit_sec > 0 else 5400.0
         pct = 0.0
         if isinstance(rem_sec, (int, float)) and rem_sec > 0:
-            pct = min(1.0, max(0.08, float(rem_sec) / 5400.0))
+            pct = min(1.0, max(0.08, float(rem_sec) / denom))
         bar_canvas = tk.Canvas(
             time_box,
             height=8,
@@ -1621,8 +1628,6 @@ class TrayApp:
             pystray.MenuItem(
                 "Ứng dụng này ghi nhận gì về em", self._on_open_transparency
             ),
-            pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Thoát Tray (dừng Agent)", self._on_exit),
         )
         self._icon = pystray.Icon(
             "OpenGuardKids",
