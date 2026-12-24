@@ -24,6 +24,7 @@ from server.models import (
     build_default_policy_content,
     utcnow,
 )
+from server.rate_limit import login_ip_limiter
 from server.security import hash_password
 
 
@@ -173,6 +174,7 @@ def db_session(tmp_path: Path) -> Generator[Session, None, None]:
 
 @pytest.fixture()
 def client(db_session: Session) -> Generator[TestClient, None, None]:
+    login_ip_limiter.reset()
     app = create_app()
 
     def _override_get_db():
@@ -182,8 +184,11 @@ def client(db_session: Session) -> Generator[TestClient, None, None]:
             pass
 
     app.dependency_overrides[get_db] = _override_get_db
-    with TestClient(app) as c:
-        yield c
+    try:
+        with TestClient(app) as c:
+            yield c
+    finally:
+        login_ip_limiter.reset()
 
 
 def _extract_csrf(html: str) -> str:
@@ -231,6 +236,7 @@ def test_child_portal_auth_role_isolation_and_anti_idor(client: TestClient):
     assert "khanacademy.org" in html
     assert "Mẹ đồng ý thêm 15 phút nhé" in html
     assert "60p → 90p" in html
+    assert "Biểu đồ thời lượng em dùng theo giờ hôm nay" in html
     # Không bao giờ rò rỉ dữ liệu của Bé Bình (ch_02)
     assert "Bé Bình" not in html
     assert "secret_binh_app.exe" not in html
@@ -243,6 +249,7 @@ def test_child_portal_auth_role_isolation_and_anti_idor(client: TestClient):
     r_week = client.get("/child/report-partial?range=week")
     assert r_week.status_code == 200
     assert "7 ngày qua" in r_week.text
+    assert "Biểu đồ thời lượng em dùng theo ngày trong tuần" in r_week.text
     assert "code.exe" in r_week.text
 
 
@@ -290,9 +297,18 @@ def test_child_logout_csrf_and_bruteforce_lockout(client: TestClient):
     assert r_out.headers["location"] == "/child/login"
     assert client.get("/child/report", follow_redirects=False).status_code == 303
 
-    # Brute-force: sai mật khẩu 5 lần -> lần 6 trả 429 khóa tạm thời
+    # Brute-force: sai mật khẩu 5 lần -> lần 6 trả 429 khóa tạm thời + Retry-After
     for _ in range(5):
         r_bad = client.post("/child/login", data={"username": "child2", "password": "WrongPassword!"})
         assert r_bad.status_code == 401
     r_locked = client.post("/child/login", data={"username": "child2", "password": "Child2@123"})
     assert r_locked.status_code == 429
+    assert "Retry-After" in r_locked.headers
+
+    # IP rate limit: thêm 5 lần sai với tài khoản khác (tổng 10 lần sai/IP) -> chặn toàn IP
+    for i in range(5):
+        r_other = client.post("/child/login", data={"username": f"unknown_{i}", "password": "WrongPassword!"})
+        assert r_other.status_code == 401
+    r_ip_blocked = client.post("/child/login", data={"username": "child1", "password": "Child1@123"})
+    assert r_ip_blocked.status_code == 429
+    assert "Retry-After" in r_ip_blocked.headers

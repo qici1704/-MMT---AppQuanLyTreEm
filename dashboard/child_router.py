@@ -26,6 +26,7 @@ from server.models import (
     format_utc,
     utcnow,
 )
+from server.rate_limit import login_ip_limiter
 from server.routers.policy import build_policy_payload, get_or_create_policy
 from server.routers.reports import get_child_audit_logs, get_child_report
 from server.security import generate_token, verify_password
@@ -286,6 +287,19 @@ def child_login_submit(
 ):
     now = utcnow()
     ip = get_client_ip(request)
+
+    ip_blocked, ip_retry = login_ip_limiter.check_blocked(ip)
+    if ip_blocked:
+        return templates.TemplateResponse(
+            request,
+            "child/login.html",
+            {
+                "error": f"Địa chỉ IP này đã nhập sai quá nhiều lần. Em thử lại sau {ip_retry} giây nhé."
+            },
+            status_code=429,
+            headers={"Retry-After": str(ip_retry)},
+        )
+
     user = db.scalar(select(User).where(User.username == username.strip()))
 
     if user is not None and user.locked_until is not None and user.locked_until > now:
@@ -297,9 +311,20 @@ def child_login_submit(
                 "error": f"Tài khoản đang tạm khóa do nhập sai 5 lần. Em thử lại sau {retry} giây nhé."
             },
             status_code=429,
+            headers={"Retry-After": str(retry)},
         )
 
     if user is None or not verify_password(user.password_hash, password):
+        ip_count, ip_retry_after = login_ip_limiter.record_failure(ip)
+        if ip_retry_after > 0:
+            record_audit(
+                db,
+                action="ip_rate_limited",
+                actor_username=username.strip() or "unknown",
+                actor_role="anonymous",
+                ip_address=ip,
+                new_value={"failed_attempts_from_ip": ip_count, "retry_after": ip_retry_after},
+            )
         if user is not None:
             user.failed_attempts += 1
             if user.failed_attempts >= settings.max_failed_logins:
@@ -313,7 +338,7 @@ def child_login_submit(
                     ip_address=ip,
                     new_value={"failed_attempts": user.failed_attempts},
                 )
-            db.commit()
+        db.commit()
         return templates.TemplateResponse(
             request,
             "child/login.html",
