@@ -4,6 +4,7 @@ from fastapi import FastAPI
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
+from dashboard.child_router import router as child_router
 from dashboard.router import STATIC_DIR as DASHBOARD_STATIC_DIR
 from dashboard.router import router as dashboard_router
 from server.config import settings
@@ -46,9 +47,10 @@ def create_app() -> FastAPI:
     app.include_router(reports.router)
     app.include_router(data_retention.router)
 
-    # Parent Dashboard (Jinja2 + HTMX)
+    # Parent Dashboard & Child Transparency Portal (Jinja2 + HTMX)
     app.mount("/dashboard/static", StaticFiles(directory=str(DASHBOARD_STATIC_DIR)), name="dashboard_static")
     app.include_router(dashboard_router)
+    app.include_router(child_router)
 
     @app.get("/", include_in_schema=False)
     def root_redirect():

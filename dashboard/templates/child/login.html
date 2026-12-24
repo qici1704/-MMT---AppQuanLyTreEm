@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Đăng nhập — Hôm nay em đã dùng gì? · OpenGuard Kids</title>
+  <link rel="stylesheet" href="/dashboard/static/styles.css" />
+</head>
+<body>
+  <div class="login-shell">
+    <div class="login-card">
+      <h1>Hôm nay em đã dùng gì?</h1>
+      <p class="muted" style="margin-top:0; margin-bottom:18px;">
+        Đăng nhập bằng tài khoản của em để xem thời gian dùng máy, ứng dụng đã mở, luật hiện tại và lịch sử thay đổi luật.
+      </p>
+
+      {% if error %}
+        <div class="alert danger">{{ error }}</div>
+      {% endif %}
+
+      <form method="post" action="/child/login">
+        <div class="field">
+          <label class="field-label" for="username">Tên đăng nhập của em</label>
+          <input id="username" name="username" type="text" required autocomplete="username" placeholder="child1" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="password">Mật khẩu</label>
+          <input id="password" name="password" type="password" required autocomplete="current-password" placeholder="••••••••" />
+        </div>
+        <button type="submit" class="btn btn-primary" style="width:100%; margin-top:6px;">
+          Xem báo cáo của em
+        </button>
+      </form>
+
+      <div class="alert" style="margin-top:16px; margin-bottom:0; font-size:13px;">
+        <strong>Tài khoản mẫu (Lab):</strong><br/>
+        <code>child1</code> / <code>Child1@123</code> (Bé An)<br/>
+        <code>child2</code> / <code>Child2@123</code> (Bé Bình)<br/>
+        <span class="muted">Phụ huynh đăng nhập tại <a href="/dashboard/login">/dashboard/login</a>.</span>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
