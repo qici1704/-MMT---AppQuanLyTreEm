@@ -1,38 +1,15 @@
 # OpenGuard Kids — Hệ thống Quản lý Máy tính Trẻ em
 
-Đồ án môn **Mạng Máy Tính** (nhóm 3 thành viên): hệ thống quản lý thời gian sử dụng, lịch học/chơi, ứng dụng và bộ lọc web DNS minh bạch dành cho máy tính Windows của trẻ em — theo triết lý *công cụ đồng hành minh bạch, không phải phần mềm gián điệp*.
-
 > Tài liệu giao tiếp đầy đủ: [docs/api_contract.md](docs/api_contract.md) · Phụ lục kỹ thuật M5–M6: [docs/appendix_m5_m6.md](docs/appendix_m5_m6.md) · Checklist máy ảo sạch: [docs/agent_handover_checklist.md](docs/agent_handover_checklist.md).
 
-## 1. Kiến trúc tổng thể
-
-```text
-MÁY WINDOWS 10/11 CỦA TRẺ                         MÁY CHỦ LAN / LAB
-┌──────────────────────────────┐                  ┌──────────────────────────────┐
-│ Tray UI · Người 1            │                  │ Dashboard Phụ huynh · Người 2│
-│ Giờ còn lại, lý do, yêu cầu  │                  │ Jinja2 + HTMX (Mobile-ready) │
-└──────────────┬───────────────┘                  └──────────────┬───────────────┘
-          Named Pipe                                         HTTPS
-┌──────────────┴───────────────┐    HTTPS/WSS     ┌──────────────┴───────────────┐
-│ Windows Service · Người 1    │◄────────────────►│ FastAPI + SQLite · Người 2   │
-│ Quota, lịch 7×48, khóa, app  │  TLS 1.2+ Pin    │ Hồ sơ, luật HMAC, WS, lệnh   │
-│ SQLite DPAPI & hàng đợi      │                  │ Sự kiện F3, báo cáo, audit   │
-└──────────────┬───────────────┘                  └──────────────────────────────┘
-       Luật DNS ↕ Sự kiện chặn
-┌──────────────┴───────────────┐
-│ DNS Proxy · Người 3          │
-│ 127.0.0.1:53, lọc, SafeSearch│
-└──────────────────────────────┘
-```
-
-### Cấu trúc thư mục
-- `server/` — Máy chủ FastAPI + SQLite, Alembic migrations, seed demo, HTTPS/WSS TLS 1.2+ (**Người 2**).
-- `dashboard/` — Giao diện Dashboard phụ huynh (**Người 2**, `/dashboard`) và trang báo cáo cho trẻ (**Người 3**, `/child/report`) bằng Jinja2 + HTMX, chạy offline không cần CDN.
-- `agent/service/`, `agent/tray/`, `agent/install_service.ps1` — Windows Service, đồng hồ đơn điệu, chặn ứng dụng, khóa máy, WebSocket client, Tray UI và script cài/gỡ dịch vụ (**Người 1**).
-- `agent/dns/` — DNS proxy cục bộ `127.0.0.1:53`, SafeSearch, lọc nhóm độ tuổi, danh mục miền & DoH (**Người 3**).
+## 1. Cấu trúc thư mục
+- `server/` — Máy chủ FastAPI + SQLite, Alembic migrations, seed demo, HTTPS/WSS TLS 1.2+.
+- `dashboard/` — Giao diện Dashboard phụ huynh (`/dashboard`) và trang báo cáo cho trẻ (`/child/report`) bằng Jinja2 + HTMX, chạy offline không cần CDN.
+- `agent/service/`, `agent/tray/`, `agent/install_service.ps1` — Windows Service, đồng hồ đơn điệu, chặn ứng dụng, khóa máy, WebSocket client, Tray UI và script cài/gỡ dịch vụ.
+- `agent/dns/` — DNS proxy cục bộ `127.0.0.1:53`, SafeSearch, lọc nhóm độ tuổi, danh mục miền & DoH.
 - `tests/` — Bộ unit test và integration test E2E (Agent + DNS + FastAPI Server qua HTTPS/WSS thật).
-- `docs/api_contract.md` — Hợp đồng REST API, WebSocket & IPC giữa 3 thành viên.
-- `docs/appendix_m5_m6.md` & `docs/agent_handover_checklist.md` — Phụ lục kỹ thuật M5–M6 và checklist cài đặt máy ảo sạch (**Người 1**).
+- `docs/api_contract.md` — Hợp đồng REST API, WebSocket & IPC giữa các thành phần.
+- `docs/appendix_m5_m6.md` & `docs/agent_handover_checklist.md` — Phụ lục kỹ thuật M5–M6 và checklist cài đặt máy ảo sạch.
 - `docs/PRIVACY.md` — Chính sách quyền riêng tư (bảng 4 cột chuẩn F3 + bản dễ hiểu cho trẻ).
 - `docs/THREATMODEL.md` — Mô hình mối đe dọa STRIDE (12 mục, gồm kịch bản stalkerware) và Checklist OWASP ASVS.
 
@@ -87,7 +64,7 @@ Lệnh trên sẽ tự động sinh chứng chỉ RSA-2048 (`server/certs/server
 [TLS] Generated self-signed cert. OGK_CERT_SHA256=<64-hex-chars>
 ```
 
-### Bước 4: Cài đặt, ghép đôi & chạy Windows Agent (Người 1 + Người 3)
+### Bước 4: Cài đặt, ghép đôi & chạy Windows Agent
 Đăng nhập Dashboard phụ huynh (`parent1` / `Parent1@123`) → chọn **Bé An** → bấm **Tạo mã ghép 8 ký tự** (hạn 10 phút, ví dụ `A7K9M2P4`).
 
 #### Cách A — Cài đặt tự động dưới dạng Windows Service + Tray trên Windows sạch (≤ 15 phút)
@@ -132,7 +109,7 @@ $env:OGK_CERT_SHA256 = "<64-hex-chars-tu-buoc-3>"
 .\.venv\Scripts\python.exe -m agent.tray.tray_app
 ```
 
-#### Gỡ cài đặt Windows Agent (NT1: không chống gỡ)
+#### Gỡ cài đặt Windows Agent
 Mở PowerShell với quyền Administrator:
 ```powershell
 # Gỡ service và autostart Tray, giữ lại dữ liệu cục bộ
@@ -149,7 +126,7 @@ Set-DnsClientServerAddress -InterfaceAlias "<TEN-CARD-MANG>" -ResetServerAddress
 
 ## 3. Chạy kiểm thử tự động (`pytest`)
 
-Chạy bộ test phần Server & Dashboard (Người 2):
+Chạy bộ test phần Server & Dashboard:
 ```powershell
 .\.venv\Scripts\pytest.exe -v tests\unit\test_server_core.py tests\unit\test_server_part1_extended.py tests\unit\test_dashboard_ui.py
 ```
