@@ -30,6 +30,7 @@ from agent.service.storage import AgentStorage
 from server.db import Base, create_db_engine, get_db
 from server.main import create_app
 from server.models import Child, DeviceCommand, Policy, User, build_default_policy_content, format_utc, utcnow
+from server.rate_limit import login_ip_limiter
 from server.security import hash_password
 from server.ws_manager import ws_manager
 
@@ -109,6 +110,7 @@ def test_config_and_build_dns_proxy(tmp_path: Path, monkeypatch: pytest.MonkeyPa
 @contextmanager
 def _running_e2e_server(tmp_path: Path):
     """Khởi chạy FastAPI HTTPS/WSS server thật với SQLite cô lập cho test E2E."""
+    login_ip_limiter.reset()
     cert_path, key_path, cert_sha256 = _generate_self_signed_cert(tmp_path)
     db_file = tmp_path / "server_e2e.db"
     eng = create_db_engine(f"sqlite:///{db_file.as_posix()}")
@@ -195,14 +197,16 @@ def _parent_login_and_enroll(
     return headers, enrolled["device_id"]
 
 
-def test_e2e_agent_with_dns_and_real_server_https_wss(tmp_path: Path) -> None:
+@contextmanager
+def _e2e_harness(tmp_path: Path, *, enable_ws: bool = True, lock_calls: list[str] | None = None):
+    """Tạo sẵn server HTTPS/WSS thật + cặp Agent/DNS/Parent HTTP đã ghép đôi để dùng chung cho 5 kịch bản E2E."""
     with _running_e2e_server(tmp_path) as (base_url, cert_path, cert_sha256, SessionLocal):
         cfg = _make_agent_config(tmp_path, base_url, cert_sha256)
         dns_proxy = DnsProxy(host="127.0.0.1", port=0, upstream_resolver=lambda q: q)
-        lock_calls: list[str] = []
         storage = AgentStorage(cfg.db_path)
         api_client = ApiClient(cfg, storage)
-        lock_mgr = LockManager(storage, lambda _n: None, lock_fn=lambda: lock_calls.append("locked") or True)
+        calls = lock_calls if lock_calls is not None else []
+        lock_mgr = LockManager(storage, lambda _n: None, lock_fn=lambda: calls.append("locked") or True)
         runner = AgentRunner(
             cfg,
             storage=storage,
@@ -210,198 +214,250 @@ def test_e2e_agent_with_dns_and_real_server_https_wss(tmp_path: Path) -> None:
             require_tray=False,
             lock_manager=lock_mgr,
             dns_proxy=dns_proxy,
-            enable_ws=True,
+            enable_ws=enable_ws,
         )
-
+        ssl_ctx = ssl.create_default_context(cafile=str(cert_path))
         try:
-            # 1-2. Parent đăng nhập, tạo mã -> Agent ghép đôi HTTPS + cert pinning -> heartbeat -> tải policy HMAC
-            ssl_ctx = ssl.create_default_context(cafile=str(cert_path))
             with httpx.Client(base_url=base_url, verify=ssl_ctx, trust_env=False, timeout=5.0) as parent_http:
-                headers, device_id = _parent_login_and_enroll(parent_http, api_client)
-
-                runner.start()
-                runner.sync_once()
-                cached = storage.get_policy()
-                assert cached is not None
-                assert cached["policy_version"] == 1
-                assert runner.ws_client is not None
-                _wait_until(lambda: runner.ws_client.connected.is_set())
-
-                # 3. Parent cập nhật policy -> WSS đẩy policy_updated -> DnsProxy chặn domain mới
-                new_policy = build_default_policy_content("6-11")
-                new_policy["dns"]["blocked_domains"] = ["example-social.test"]
-                r_put = parent_http.put("/children/ch_01/policy", json=new_policy, headers=headers)
-                assert r_put.status_code == 200
-                assert r_put.json()["ws_notified_devices"] == 1
-
-                _wait_until(lambda: (storage.get_policy() or {}).get("policy_version") == 2)
-                assert dns_proxy.bound_address is not None
-                dns_host, dns_port = dns_proxy.bound_address
-                assert _send_udp_dns(dns_host, dns_port, "sub.example-social.test") == RCODE_NXDOMAIN
-                batch = storage.peek_event_batch(10)
-                assert batch is not None
-                assert any(e["type"] == "blocked_domain" and e["subject"] == "example-social.test" for e in batch[1])
-
-                # 4. Parent gửi lệnh khẩn qua WSS: add_time, lock_now, wipe_cache -> Agent thực thi & ack
-                for cmd_body in (
-                    {"type": "add_time", "payload": {"minutes": 15}},
-                    {"type": "lock_now", "payload": {}},
-                    {"type": "wipe_cache", "payload": {}},
-                ):
-                    r_cmd = parent_http.post(f"/devices/{device_id}/commands", json=cmd_body, headers=headers)
-                    assert r_cmd.status_code == 201
-                    assert r_cmd.json()["delivered_via_ws"] is True
-
-                def _all_acked() -> bool:
-                    with SessionLocal() as db:
-                        cmds = db.query(DeviceCommand).filter(DeviceCommand.device_id == device_id).all()
-                        return len(cmds) == 3 and all(c.ack_status == "applied" for c in cmds)
-
-                _wait_until(_all_acked)
-                assert lock_calls == ["locked"]
-                assert storage.count_events() == 0
+                yield cfg, storage, api_client, dns_proxy, runner, parent_http, SessionLocal
         finally:
             runner.close()
             api_client.close()
             storage.close()
 
 
-def test_e2e_offline_events_child_requests_and_offline_data_wipe(tmp_path: Path) -> None:
-    """Kiểm thử 3 kịch bản E2E còn lại: gửi bù sự kiện + idempotency, duyệt yêu cầu trẻ, và xóa dữ liệu khi offline."""
-    with _running_e2e_server(tmp_path) as (base_url, cert_path, cert_sha256, SessionLocal):
-        cfg = _make_agent_config(tmp_path, base_url, cert_sha256)
-        dns_proxy = DnsProxy(host="127.0.0.1", port=0, upstream_resolver=lambda q: q)
-        storage = AgentStorage(cfg.db_path)
-        api_client = ApiClient(cfg, storage)
-        runner = AgentRunner(
-            cfg,
-            storage=storage,
-            api_client=api_client,
-            require_tray=False,
-            lock_manager=LockManager(storage, lambda _n: None, lock_fn=lambda: True),
-            dns_proxy=dns_proxy,
-            enable_ws=True,
+def test_e2e_1_https_enroll_and_hmac_policy_sync(tmp_path: Path) -> None:
+    """Kịch bản tích hợp 1: Ghép đôi qua HTTPS + cert pinning -> heartbeat -> tải chính sách HMAC."""
+    with _e2e_harness(tmp_path, enable_ws=False) as (_cfg, storage, api_client, _dns, runner, parent_http, _SessionLocal):
+        _headers, device_id = _parent_login_and_enroll(parent_http, api_client, device_name="E2E-ENROLL")
+        runner.sync_once()
+
+        cached = storage.get_policy()
+        assert cached is not None
+        assert cached["policy_version"] == 1
+        assert storage.get_device_state()["device_id"] == device_id
+
+
+def test_e2e_2_policy_update_ws_and_dns_blocking(tmp_path: Path) -> None:
+    """Kịch bản tích hợp 2: Phụ huynh đổi luật -> WSS đẩy policy_updated -> DnsProxy chặn miền mới và ghi sự kiện."""
+    with _e2e_harness(tmp_path, enable_ws=True) as (_cfg, storage, api_client, dns_proxy, runner, parent_http, _SessionLocal):
+        headers, _device_id = _parent_login_and_enroll(parent_http, api_client, device_name="E2E-POLICY")
+        runner.start()
+        runner.sync_once()
+        assert runner.ws_client is not None
+        _wait_until(lambda: runner.ws_client.connected.is_set())
+
+        new_policy = build_default_policy_content("6-11")
+        new_policy["dns"]["blocked_domains"] = ["example-social.test"]
+        r_put = parent_http.put("/children/ch_01/policy", json=new_policy, headers=headers)
+        assert r_put.status_code == 200
+        assert r_put.json()["ws_notified_devices"] == 1
+
+        _wait_until(lambda: (storage.get_policy() or {}).get("policy_version") == 2)
+        assert dns_proxy.bound_address is not None
+        dns_host, dns_port = dns_proxy.bound_address
+        assert _send_udp_dns(dns_host, dns_port, "sub.example-social.test") == RCODE_NXDOMAIN
+        batch = storage.peek_event_batch(10)
+        assert batch is not None
+        assert any(e["type"] == "blocked_domain" and e["subject"] == "example-social.test" for e in batch[1])
+
+
+def test_e2e_3_urgent_commands_via_ws_and_ack(tmp_path: Path) -> None:
+    """Kịch bản tích hợp 3: Lệnh khẩn qua WSS (add_time, lock_now, wipe_cache) -> Agent thực thi và ack."""
+    lock_calls: list[str] = []
+    with _e2e_harness(tmp_path, enable_ws=True, lock_calls=lock_calls) as (_cfg, storage, api_client, _dns, runner, parent_http, SessionLocal):
+        headers, device_id = _parent_login_and_enroll(parent_http, api_client, device_name="E2E-CMD")
+        runner.start()
+        runner.sync_once()
+        assert runner.ws_client is not None
+        _wait_until(lambda: runner.ws_client.connected.is_set())
+
+        for cmd_body in (
+            {"type": "add_time", "payload": {"minutes": 15}},
+            {"type": "lock_now", "payload": {}},
+            {"type": "wipe_cache", "payload": {}},
+        ):
+            r_cmd = parent_http.post(f"/devices/{device_id}/commands", json=cmd_body, headers=headers)
+            assert r_cmd.status_code == 201
+            assert r_cmd.json()["delivered_via_ws"] is True
+
+        def _all_acked() -> bool:
+            with SessionLocal() as db:
+                cmds = db.query(DeviceCommand).filter(DeviceCommand.device_id == device_id).all()
+                return len(cmds) == 3 and all(c.ack_status == "applied" for c in cmds)
+
+        _wait_until(_all_acked)
+        assert lock_calls == ["locked"]
+        assert storage.count_events() == 0
+
+
+def test_e2e_4_offline_event_sync_idempotency_and_child_requests(tmp_path: Path) -> None:
+    """Kịch bản tích hợp 4: Đệm sự kiện ngoại tuyến -> gửi bù chống trùng -> báo cáo & duyệt yêu cầu trẻ qua Named Pipe/WSS."""
+    with _e2e_harness(tmp_path, enable_ws=True) as (cfg, storage, api_client, dns_proxy, runner, parent_http, SessionLocal):
+        headers, device_id = _parent_login_and_enroll(parent_http, api_client, device_name="E2E-SYNC-REQ")
+
+        now_iso = format_utc(utcnow())
+        assert now_iso is not None
+        storage.enqueue_event(
+            {
+                "ts": now_iso,
+                "device_id": device_id,
+                "child_id": "ch_01",
+                "type": "app_stop",
+                "subject": "scratch.exe",
+                "duration_sec": 180,
+                "policy_id": "pol_01",
+            }
         )
+        storage.enqueue_event(
+            {
+                "ts": now_iso,
+                "device_id": device_id,
+                "child_id": "ch_01",
+                "type": "blocked_domain",
+                "subject": "example-social.test",
+                "duration_sec": 0,
+                "policy_id": "pol_01",
+            }
+        )
+        peeked = storage.peek_event_batch(10)
+        assert peeked is not None
+        dup_key, dup_events = peeked
 
-        try:
-            ssl_ctx = ssl.create_default_context(cafile=str(cert_path))
-            with httpx.Client(base_url=base_url, verify=ssl_ctx, trust_env=False, timeout=5.0) as parent_http:
-                headers, device_id = _parent_login_and_enroll(parent_http, api_client, device_name="E2E-KID-2")
+        runner.sync_once()
+        assert storage.count_events() == 0
 
-                # Kịch bản A: Đệm sự kiện ngoại tuyến -> đồng bộ bù -> chống trùng idempotency -> hiện trên báo cáo
-                now_iso = format_utc(utcnow())
-                assert now_iso is not None
-                storage.enqueue_event(
-                    {
-                        "ts": now_iso,
-                        "device_id": device_id,
-                        "child_id": "ch_01",
-                        "type": "app_stop",
-                        "subject": "scratch.exe",
-                        "duration_sec": 180,
-                        "policy_id": "pol_01",
-                    }
-                )
-                storage.enqueue_event(
-                    {
-                        "ts": now_iso,
-                        "device_id": device_id,
-                        "child_id": "ch_01",
-                        "type": "blocked_domain",
-                        "subject": "example-social.test",
-                        "duration_sec": 0,
-                        "policy_id": "pol_01",
-                    }
-                )
-                peeked = storage.peek_event_batch(10)
-                assert peeked is not None
-                dup_key, dup_events = peeked
+        dup_resp = api_client._request(
+            "POST",
+            "/events",
+            json_body={"idempotency_key": dup_key, "events": dup_events},
+        )
+        assert dup_resp == {"accepted": 0, "deduplicated": True}
 
-                runner.sync_once()
-                assert storage.count_events() == 0
+        r_rep = parent_http.get("/reports/children/ch_01", params={"range": "day"})
+        assert r_rep.status_code == 200
+        rep = r_rep.json()
+        assert rep["total_active_sec"] == 180
+        assert rep["blocked_counts"]["domain"] == 1
+        assert rep["top_apps"][0]["app_name"] == "scratch.exe"
 
-                dup_resp = api_client._request(
-                    "POST",
-                    "/events",
-                    json_body={"idempotency_key": dup_key, "events": dup_events},
-                )
-                assert dup_resp == {"accepted": 0, "deduplicated": True}
+        runner.start()
+        assert runner.ws_client is not None
+        _wait_until(lambda: runner.ws_client.connected.is_set())
 
-                r_rep = parent_http.get("/reports/children/ch_01", params={"range": "day"})
-                assert r_rep.status_code == 200
-                rep = r_rep.json()
-                assert rep["total_active_sec"] == 180
-                assert rep["blocked_counts"]["domain"] == 1
-                assert rep["top_apps"][0]["app_name"] == "scratch.exe"
+        blocked_policy = build_default_policy_content("6-11")
+        blocked_policy["dns"]["blocked_domains"] = ["blocked-study.test"]
+        assert parent_http.put("/children/ch_01/policy", json=blocked_policy, headers=headers).status_code == 200
+        _wait_until(lambda: (storage.get_policy() or {}).get("policy_version") == 2)
+        assert dns_proxy.bound_address is not None
+        dns_host, dns_port = dns_proxy.bound_address
+        assert _send_udp_dns(dns_host, dns_port, "blocked-study.test") == RCODE_NXDOMAIN
 
-                # Kịch bản B: Trẻ gửi 2 yêu cầu qua Named Pipe -> Phụ huynh duyệt -> Tray nhận WS request_resolved + mở khóa domain
-                runner.start()
-                assert runner.ws_client is not None
-                _wait_until(lambda: runner.ws_client.connected.is_set())
+        req_time = send_pipe_request(
+            {"op": "submit_request", "type": "extra_time", "subject": "15", "message": "Em xin làm nốt bài"},
+            pipe_name=cfg.pipe_name,
+        )
+        assert req_time["ok"] is True
+        req_time_id = req_time["request_id"]
 
-                blocked_policy = build_default_policy_content("6-11")
-                blocked_policy["dns"]["blocked_domains"] = ["blocked-study.test"]
-                assert parent_http.put("/children/ch_01/policy", json=blocked_policy, headers=headers).status_code == 200
-                _wait_until(lambda: (storage.get_policy() or {}).get("policy_version") == 2)
-                assert dns_proxy.bound_address is not None
-                dns_host, dns_port = dns_proxy.bound_address
-                assert _send_udp_dns(dns_host, dns_port, "blocked-study.test") == RCODE_NXDOMAIN
+        req_dom = send_pipe_request(
+            {"op": "submit_request", "type": "unblock_domain", "subject": "blocked-study.test", "message": "Trang học bị chặn nhầm"},
+            pipe_name=cfg.pipe_name,
+        )
+        assert req_dom["ok"] is True
+        req_dom_id = req_dom["request_id"]
 
-                req_time = send_pipe_request(
-                    {"op": "submit_request", "type": "extra_time", "subject": "15", "message": "Em xin làm nốt bài"},
-                    pipe_name=cfg.pipe_name,
-                )
-                assert req_time["ok"] is True
-                req_time_id = req_time["request_id"]
+        r_dec1 = parent_http.post(
+            f"/requests/{req_time_id}/decision",
+            json={"decision": "approved", "grant_minutes": 15, "parent_reply": "Đồng ý cộng 15 phút"},
+            headers=headers,
+        )
+        assert r_dec1.status_code == 200
 
-                req_dom = send_pipe_request(
-                    {"op": "submit_request", "type": "unblock_domain", "subject": "blocked-study.test", "message": "Trang học bị chặn nhầm"},
-                    pipe_name=cfg.pipe_name,
-                )
-                assert req_dom["ok"] is True
-                req_dom_id = req_dom["request_id"]
+        collected_notifs: list[dict] = []
 
-                r_dec1 = parent_http.post(
-                    f"/requests/{req_time_id}/decision",
-                    json={"decision": "approved", "grant_minutes": 15, "parent_reply": "Đồng ý cộng 15 phút"},
-                    headers=headers,
-                )
-                assert r_dec1.status_code == 200
+        def _has_resolved_and_add_time_acked() -> bool:
+            alive = send_pipe_request({"op": "tray_alive"}, pipe_name=cfg.pipe_name)
+            collected_notifs.extend(alive.get("notifications") or [])
+            has_notif = any(
+                n.get("op") == "request_resolved"
+                and n.get("request_id") == req_time_id
+                and n.get("status") == "approved"
+                for n in collected_notifs
+            )
+            with SessionLocal() as db:
+                cmds = db.query(DeviceCommand).filter(DeviceCommand.device_id == device_id, DeviceCommand.command_type == "add_time").all()
+                cmd_acked = len(cmds) == 1 and cmds[0].ack_status == "applied"
+            return has_notif and cmd_acked
 
-                collected_notifs: list[dict] = []
+        _wait_until(_has_resolved_and_add_time_acked)
 
-                def _has_resolved_and_add_time_acked() -> bool:
-                    alive = send_pipe_request({"op": "tray_alive"}, pipe_name=cfg.pipe_name)
-                    collected_notifs.extend(alive.get("notifications") or [])
-                    has_notif = any(
-                        n.get("op") == "request_resolved"
-                        and n.get("request_id") == req_time_id
-                        and n.get("status") == "approved"
-                        for n in collected_notifs
-                    )
-                    with SessionLocal() as db:
-                        cmds = db.query(DeviceCommand).filter(DeviceCommand.device_id == device_id, DeviceCommand.command_type == "add_time").all()
-                        cmd_acked = len(cmds) == 1 and cmds[0].ack_status == "applied"
-                    return has_notif and cmd_acked
+        r_dec2 = parent_http.post(
+            f"/requests/{req_dom_id}/decision",
+            json={"decision": "approved", "unblock_domain": True, "parent_reply": "Đã mở trang học tập"},
+            headers=headers,
+        )
+        assert r_dec2.status_code == 200
+        _wait_until(lambda: (storage.get_policy() or {}).get("policy_version") == 3)
+        assert _send_udp_dns(dns_host, dns_port, "blocked-study.test") == RCODE_NOERROR
 
-                _wait_until(_has_resolved_and_add_time_acked)
 
-                r_dec2 = parent_http.post(
-                    f"/requests/{req_dom_id}/decision",
-                    json={"decision": "approved", "unblock_domain": True, "parent_reply": "Đã mở trang học tập"},
-                    headers=headers,
-                )
-                assert r_dec2.status_code == 200
-                _wait_until(lambda: (storage.get_policy() or {}).get("policy_version") == 3)
-                assert _send_udp_dns(dns_host, dns_port, "blocked-study.test") == RCODE_NOERROR
+def test_e2e_5_offline_data_wipe_no_resurrection_and_cache_confirm(tmp_path: Path) -> None:
+    """Kịch bản tích hợp 5: Xóa dữ liệu khi Agent offline -> chống hồi sinh sự kiện cũ -> xác nhận wipe_cache khi online lại."""
+    with _e2e_harness(tmp_path, enable_ws=False) as (cfg, storage, api_client, _dns, runner, parent_http, _SessionLocal):
+        headers, device_id = _parent_login_and_enroll(parent_http, api_client, device_name="E2E-WIPE")
 
-                # Kịch bản C: Xóa dữ liệu khi Agent offline -> chống hồi sinh sự kiện cũ -> xác nhận wipe_cache khi online lại
-                runner.close()
-                _wait_until(lambda: not ws_manager.is_connected(device_id))
+        # Gửi 1 sự kiện trước khi offline để có dữ liệu trên server
+        now_iso = format_utc(utcnow())
+        assert now_iso is not None
+        storage.enqueue_event(
+            {
+                "ts": now_iso,
+                "device_id": device_id,
+                "child_id": "ch_01",
+                "type": "app_stop",
+                "subject": "before_wipe.exe",
+                "duration_sec": 120,
+                "policy_id": "pol_01",
+            }
+        )
+        runner.sync_once()
+        assert storage.count_events() == 0
 
-                stale_ts = format_utc(utcnow() - timedelta(seconds=5))
-                assert stale_ts is not None
-                storage.enqueue_event(
+        # Agent offline nhưng vẫn đệm sự kiện cũ cục bộ
+        assert not ws_manager.is_connected(device_id)
+        stale_ts = format_utc(utcnow() - timedelta(seconds=5))
+        assert stale_ts is not None
+        storage.enqueue_event(
+            {
+                "ts": stale_ts,
+                "device_id": device_id,
+                "child_id": "ch_01",
+                "type": "app_stop",
+                "subject": "old_offline.exe",
+                "duration_sec": 300,
+                "policy_id": "pol_01",
+            }
+        )
+        assert storage.count_events() == 1
+
+        r_wipe = parent_http.delete("/children/ch_01/data", headers=headers)
+        assert r_wipe.status_code == 200
+        wipe_body = r_wipe.json()
+        assert wipe_body["deleted_events"] >= 1
+        assert wipe_body["wipe_commands"][0]["delivered_via_ws"] is False
+
+        r_status_pending = parent_http.get("/children/ch_01/data-deletion-status", headers=headers)
+        assert r_status_pending.status_code == 200
+        assert r_status_pending.json()["devices"][0]["status"] == "pending"
+
+        # Kiểm tra chống hồi sinh phía server nếu lô cũ có ts <= data_wiped_at cố gửi lại
+        stale_resp = api_client._request(
+            "POST",
+            "/events",
+            json_body={
+                "idempotency_key": f"stale-{uuid.uuid4().hex}",
+                "events": [
                     {
                         "ts": stale_ts,
                         "device_id": device_id,
@@ -411,63 +467,30 @@ def test_e2e_offline_events_child_requests_and_offline_data_wipe(tmp_path: Path)
                         "duration_sec": 300,
                         "policy_id": "pol_01",
                     }
-                )
-                assert storage.count_events() >= 1
+                ],
+            },
+        )
+        assert stale_resp == {"accepted": 0, "deduplicated": False}
 
-                r_wipe = parent_http.delete("/children/ch_01/data", headers=headers)
-                assert r_wipe.status_code == 200
-                wipe_body = r_wipe.json()
-                assert wipe_body["deleted_events"] >= 1
-                assert wipe_body["wipe_commands"][0]["delivered_via_ws"] is False
-
-                r_status_pending = parent_http.get("/children/ch_01/data-deletion-status", headers=headers)
-                assert r_status_pending.status_code == 200
-                assert r_status_pending.json()["devices"][0]["status"] == "pending"
-
-                # Kiểm tra chống hồi sinh phía server nếu lô cũ có ts <= data_wiped_at cố gửi lại
-                stale_resp = api_client._request(
-                    "POST",
-                    "/events",
-                    json_body={
-                        "idempotency_key": f"stale-{uuid.uuid4().hex}",
-                        "events": [
-                            {
-                                "ts": stale_ts,
-                                "device_id": device_id,
-                                "child_id": "ch_01",
-                                "type": "app_stop",
-                                "subject": "old_offline.exe",
-                                "duration_sec": 300,
-                                "policy_id": "pol_01",
-                            }
-                        ],
-                    },
-                )
-                assert stale_resp == {"accepted": 0, "deduplicated": False}
-
-                # Agent kết nối lại qua heartbeat -> nhận wipe_cache, xóa hàng đợi cục bộ trước khi gửi bù và ack
-                runner_reconnect = AgentRunner(
-                    cfg,
-                    storage=storage,
-                    api_client=api_client,
-                    require_tray=False,
-                    enable_ws=False,
-                )
-                try:
-                    runner_reconnect.sync_once()
-                finally:
-                    runner_reconnect.close()
-
-                assert storage.count_events() == 0
-                r_status_done = parent_http.get("/children/ch_01/data-deletion-status", headers=headers)
-                assert r_status_done.status_code == 200
-                assert r_status_done.json()["devices"][0]["status"] == "confirmed"
-
-                r_rep_after = parent_http.get("/reports/children/ch_01", params={"range": "day"})
-                assert r_rep_after.status_code == 200
-                assert r_rep_after.json()["total_active_sec"] == 0
-                assert r_rep_after.json()["blocked_counts"]["domain"] == 0
+        # Agent kết nối lại qua heartbeat -> nhận wipe_cache, xóa hàng đợi cục bộ trước khi gửi bù và ack
+        runner_reconnect = AgentRunner(
+            cfg,
+            storage=storage,
+            api_client=api_client,
+            require_tray=False,
+            enable_ws=False,
+        )
+        try:
+            runner_reconnect.sync_once()
         finally:
-            runner.close()
-            api_client.close()
-            storage.close()
+            runner_reconnect.close()
+
+        assert storage.count_events() == 0
+        r_status_done = parent_http.get("/children/ch_01/data-deletion-status", headers=headers)
+        assert r_status_done.status_code == 200
+        assert r_status_done.json()["devices"][0]["status"] == "confirmed"
+
+        r_rep_after = parent_http.get("/reports/children/ch_01", params={"range": "day"})
+        assert r_rep_after.status_code == 200
+        assert r_rep_after.json()["total_active_sec"] == 0
+        assert r_rep_after.json()["blocked_counts"]["domain"] == 0

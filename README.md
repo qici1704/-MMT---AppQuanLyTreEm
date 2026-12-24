@@ -33,8 +33,8 @@ MÁY WINDOWS 10/11 CỦA TRẺ                         MÁY CHỦ LAN / LAB
 - `tests/` — Bộ unit test và integration test E2E (Agent + DNS + FastAPI Server qua HTTPS/WSS thật).
 - `docs/api_contract.md` — Hợp đồng REST API, WebSocket & IPC giữa 3 thành viên.
 - `docs/appendix_m5_m6.md` & `docs/agent_handover_checklist.md` — Phụ lục kỹ thuật M5–M6 và checklist cài đặt máy ảo sạch (**Người 1**).
-- `PRIVACY.md` — Chính sách quyền riêng tư (bảng 4 cột chuẩn F3 + bản dễ hiểu cho trẻ).
-- `THREATMODEL.md` — Mô hình mối đe dọa STRIDE (12 mục, gồm kịch bản stalkerware) và Checklist OWASP ASVS.
+- `docs/PRIVACY.md` — Chính sách quyền riêng tư (bảng 4 cột chuẩn F3 + bản dễ hiểu cho trẻ).
+- `docs/THREATMODEL.md` — Mô hình mối đe dọa STRIDE (12 mục, gồm kịch bản stalkerware) và Checklist OWASP ASVS.
 
 ---
 
@@ -75,6 +75,7 @@ Tài khoản demo có sẵn sau khi chạy `seed.py`:
 .\.venv\Scripts\uvicorn.exe server.main:app --reload
 ```
 - **Dashboard phụ huynh:** `http://127.0.0.1:8000`
+- **Cổng minh bạch cho trẻ:** `http://127.0.0.1:8000/child/login` (sau khi đăng nhập tự mở `/child/report`)
 - **Tài liệu Swagger API:** `http://127.0.0.1:8000/docs`
 
 #### Cách B — Chạy HTTPS/WSS với TLS 1.2+ (dùng để nối Windows Agent trong LAN/Lab)

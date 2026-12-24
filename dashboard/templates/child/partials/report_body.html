@@ -41,6 +41,39 @@
   </div>
 {% endif %}
 
+<!-- Biểu đồ cột thời lượng theo giờ (ngày) / theo ngày (tuần) đồng nhất với Dashboard phụ huynh (F3, NT5) -->
+<div class="chart-card">
+  <div class="chart-header">
+    <strong>
+      {% if report.range == 'day' %}
+        Biểu đồ thời lượng em dùng theo giờ hôm nay (00h – 23h)
+      {% else %}
+        Biểu đồ thời lượng em dùng theo ngày trong tuần (7 ngày)
+      {% endif %}
+    </strong>
+    <span class="muted">Đơn vị: phút · Hạn mức ngày: {{ report.quota_minutes }}p</span>
+  </div>
+  {% set max_tl = namespace(sec=60) %}
+  {% for slot in report.timeline %}
+    {% if slot.duration_sec > max_tl.sec %}
+      {% set max_tl.sec = slot.duration_sec %}
+    {% endif %}
+  {% endfor %}
+  <div class="chart-scroll">
+    <div class="chart-bars {% if report.range == 'day' %}hourly{% endif %}">
+      {% for slot in report.timeline %}
+        {% set pct = ((slot.duration_sec / max_tl.sec) * 100) | round(0) | int %}
+        <div class="chart-col" title="{{ slot.label }}: {{ slot.minutes }} phút (chặn: {{ slot.blocked_count }})">
+          <div class="chart-val">{% if slot.minutes > 0 %}{{ slot.minutes }}p{% endif %}</div>
+          <div class="chart-bar {% if slot.duration_sec == 0 %}zero{% elif slot.blocked_count > 0 %}has-block{% endif %}"
+               style="height: {{ pct if slot.duration_sec > 0 else 2 }}%;"></div>
+          <div class="chart-label">{{ slot.label }}</div>
+        </div>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+
 <div class="grid-2" style="margin-bottom:14px;">
   <div>
     <h3 style="margin:0 0 10px; font-size:15.5px;">Top 10 ứng dụng em đã mở</h3>
