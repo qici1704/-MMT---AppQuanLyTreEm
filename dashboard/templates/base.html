@@ -1,70 +1,194 @@
+{% from "_icons.html" import icon %}
 <!DOCTYPE html>
 <html lang="vi">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="csrf-token" content="{{ csrf_token }}" />
-  <title>{% block title %}OpenGuard Kids — Dashboard Phụ huynh{% endblock %}</title>
+  <title>{% block title %}OpenGuard Kids — Bảng điều khiển Phụ huynh{% endblock %}</title>
   <link rel="stylesheet" href="/dashboard/static/styles.css" />
 </head>
 <body>
-  <header class="topbar">
-    <div class="topbar-inner">
-      <div class="brand">
-        <span class="brand-dot"></span>
-        OpenGuard Kids · Phụ huynh
-      </div>
-      <div class="user-bar">
-        <span class="user-pill">{{ user.username }} ({{ user.role }})</span>
-        <form method="post" action="/dashboard/logout" style="margin:0;">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-          <button type="submit" class="btn btn-outline-light">Đăng xuất</button>
-        </form>
-      </div>
-    </div>
-  </header>
+  <div class="app-shell">
+    <!-- Left Fixed Sidebar (260px — Stitch Shell) -->
+    <aside id="ogk-sidebar" class="sidebar">
+      <div class="sidebar-top">
+        <div class="brand-box">
+          <div class="brand-badge">
+            {{ icon("shield_person", 20) }}
+          </div>
+          <div style="display:flex; flex-direction:column;">
+            <span class="title-md">OpenGuard Kids</span>
+            <span class="label-sm muted">Bảng điều khiển Phụ huynh</span>
+          </div>
+        </div>
 
-  <div class="subbar">
-    <div class="subbar-inner">
-      <div class="child-pills">
-        <span class="muted" style="font-weight:700;">Hồ sơ trẻ:</span>
-        {% for c in children %}
-          <a href="/dashboard/{{ active_tab }}?child_id={{ c.id }}"
-             class="child-pill {% if selected_child and c.id == selected_child.id %}active{% endif %}">
-            {{ c.name }} ({{ c.age_group }})
+        {% if selected_child %}
+        <nav aria-label="Điều hướng chính" class="nav-list">
+          <a href="/dashboard/overview?child_id={{ selected_child.id }}"
+             class="nav-item {% if active_tab == 'overview' %}active{% endif %}"
+             {% if active_tab == 'overview' %}aria-current="page"{% endif %}>
+            <span class="nav-item-main">
+              {{ icon("desktop_windows", 20) }}
+              <span>Tổng quan &amp; Máy tính</span>
+            </span>
           </a>
-        {% endfor %}
-        {% if not children %}
-          <span class="muted">Chưa có hồ sơ trẻ nào.</span>
+
+          <a href="/dashboard/policy?child_id={{ selected_child.id }}"
+             class="nav-item {% if active_tab == 'policy' %}active{% endif %}"
+             {% if active_tab == 'policy' %}aria-current="page"{% endif %}>
+            <span class="nav-item-main">
+              {{ icon("tune", 20) }}
+              <span>Thiết lập Luật</span>
+            </span>
+          </a>
+
+          <a href="/dashboard/requests?child_id={{ selected_child.id }}"
+             class="nav-item {% if active_tab == 'requests' %}active{% endif %}"
+             {% if active_tab == 'requests' %}aria-current="page"{% endif %}>
+            <span class="nav-item-main">
+              {{ icon("mark_chat_unread", 20) }}
+              <span>Duyệt Yêu cầu</span>
+            </span>
+            {% if pending_requests_count %}
+              <span class="nav-pill">{{ pending_requests_count }}</span>
+            {% endif %}
+          </a>
+
+          <a href="/dashboard/reports?child_id={{ selected_child.id }}"
+             class="nav-item {% if active_tab == 'reports' %}active{% endif %}"
+             {% if active_tab == 'reports' %}aria-current="page"{% endif %}>
+            <span class="nav-item-main">
+              {{ icon("analytics", 20) }}
+              <span>Báo cáo &amp; Quyền riêng tư</span>
+            </span>
+          </a>
+        </nav>
         {% endif %}
       </div>
-    </div>
 
-    {% if selected_child %}
-    <nav class="tabs">
-      <a href="/dashboard/overview?child_id={{ selected_child.id }}"
-         class="tab-link {% if active_tab == 'overview' %}active{% endif %}">Thiết bị &amp; Lệnh</a>
-      <a href="/dashboard/policy?child_id={{ selected_child.id }}"
-         class="tab-link {% if active_tab == 'policy' %}active{% endif %}">Luật &amp; Lịch</a>
-      <a href="/dashboard/requests?child_id={{ selected_child.id }}"
-         class="tab-link {% if active_tab == 'requests' %}active{% endif %}">
-         Yêu cầu{% if pending_requests_count %} ({{ pending_requests_count }}){% endif %}
-      </a>
-      <a href="/dashboard/reports?child_id={{ selected_child.id }}"
-         class="tab-link {% if active_tab == 'reports' %}active{% endif %}">Báo cáo &amp; Audit</a>
-      <a href="/dashboard/data?child_id={{ selected_child.id }}"
-         class="tab-link {% if active_tab == 'data' %}active{% endif %}">Dữ liệu</a>
-    </nav>
-    {% endif %}
+      <!-- Parent Info Footer -->
+      <div class="sidebar-user">
+        <div class="avatar-circle">
+          {{ icon("person", 18) }}
+        </div>
+        <div style="display:flex; flex-direction:column; min-width:0;">
+          <span class="label-lg" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">{{ user.username }}</span>
+          <span class="body-sm muted">
+            {% if user.role == 'admin' %}Quản trị viên{% else %}Tài khoản Phụ huynh{% endif %}
+          </span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Content Area -->
+    <div class="shell-main">
+      <!-- Top Bar (64px — Stitch Shell) -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button"
+                  class="btn btn-ghost btn-sm mobile-menu-btn"
+                  aria-label="Mở menu điều hướng"
+                  onclick="document.getElementById('ogk-sidebar').classList.toggle('open')">
+            {{ icon("menu", 18) }}
+          </button>
+
+          {% if children %}
+          <label for="child-profile-select" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);">Chọn hồ sơ trẻ</label>
+          <div class="profile-select-wrap">
+            <span class="profile-select-icon">{{ icon("child_care", 18) }}</span>
+            <select id="child-profile-select"
+                    class="profile-select"
+                    onchange="if(this.value){window.location.href='/dashboard/{{ active_tab }}?child_id='+encodeURIComponent(this.value);}">
+              {% for c in children %}
+                <option value="{{ c.id }}" {% if selected_child and c.id == selected_child.id %}selected{% endif %}>
+                  {{ c.name }} • {{ c.age_group }} tuổi
+                </option>
+              {% endfor %}
+            </select>
+          </div>
+          {% endif %}
+
+          <button type="button"
+                  class="btn btn-secondary btn-sm"
+                  onclick="document.getElementById('add-child-dialog').showModal()">
+            {{ icon("add", 18) }}
+            <span>Thêm hồ sơ</span>
+          </button>
+        </div>
+
+        <form method="post" action="/dashboard/logout" style="margin:0;">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+          <button type="submit" class="btn btn-ghost btn-sm">
+            {{ icon("logout", 18) }}
+            <span>Đăng xuất</span>
+          </button>
+        </form>
+      </header>
+
+      <!-- Workspace Content -->
+      <main class="workspace {% block workspace_class %}{% endblock %}">
+        {% if flash %}
+          <div class="alert {{ flash.level }}">{{ flash.message }}</div>
+        {% endif %}
+        {% block content %}{% endblock %}
+      </main>
+    </div>
   </div>
 
-  <main class="container">
-    {% if flash %}
-      <div class="alert {{ flash.level }}">{{ flash.message }}</div>
-    {% endif %}
-    {% block content %}{% endblock %}
-  </main>
+  <!-- Modal Thêm hồ sơ trẻ -->
+  <dialog id="add-child-dialog" class="ogk-modal" aria-labelledby="add-child-title">
+    <form method="post" action="/dashboard/children" style="display:flex; flex-direction:column; gap:16px;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+      <header style="display:flex; align-items:flex-start; justify-content:space-between; gap:12px;">
+        <div>
+          <h2 id="add-child-title" class="headline-md">Thêm hồ sơ trẻ mới</h2>
+          <p class="body-sm muted" style="margin:4px 0 0;">
+            Quản lý nhiều trẻ và nhiều máy Windows trong cùng tài khoản phụ huynh.
+          </p>
+        </div>
+        <button type="button"
+                aria-label="Đóng"
+                class="btn btn-ghost btn-sm"
+                style="padding:6px;"
+                onclick="document.getElementById('add-child-dialog').close()">
+          {{ icon("close", 18) }}
+        </button>
+      </header>
+
+      <label class="field">
+        <span class="field-label">Tên của trẻ</span>
+        <input type="text" name="name" required placeholder="Ví dụ: Bé Minh" />
+      </label>
+
+      <label class="field">
+        <span class="field-label">Nhóm tuổi (áp luật mặc định)</span>
+        <select name="age_group">
+          <option value="6-11">6 – 11 tuổi (bộ lọc cao + SafeSearch)</option>
+          <option value="12-15">12 – 15 tuổi</option>
+          <option value="16-17">16 – 17 tuổi</option>
+        </select>
+      </label>
+
+      <div class="grid-2">
+        <label class="field">
+          <span class="field-label">Tài khoản trẻ xem báo cáo (tùy chọn)</span>
+          <input type="text" name="child_username" placeholder="vd: minh_view" />
+        </label>
+        <label class="field">
+          <span class="field-label">Mật khẩu tài khoản trẻ</span>
+          <input type="password" name="child_password" minlength="10" placeholder="Tối thiểu 10 ký tự (F5)" />
+        </label>
+      </div>
+
+      <footer style="display:flex; justify-content:flex-end; gap:10px; padding-top:12px; border-top:1px solid var(--outline-variant);">
+        <button type="button" class="btn btn-ghost" onclick="document.getElementById('add-child-dialog').close()">Hủy</button>
+        <button type="submit" class="btn btn-primary">Tạo hồ sơ</button>
+      </footer>
+    </form>
+  </dialog>
 
   <script src="/dashboard/static/htmx-client.js"></script>
+  {% block scripts %}{% endblock %}
 </body>
 </html>

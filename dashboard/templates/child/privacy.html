@@ -1,0 +1,173 @@
+{% from "_icons.html" import icon %}
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ứng dụng này ghi nhận gì về em? — OpenGuard Kids</title>
+  <link rel="stylesheet" href="/dashboard/static/styles.css" />
+</head>
+<body>
+  <div style="min-height:100vh; display:flex; flex-direction:column;">
+    <!-- Top Header (Stitch Screen 7) -->
+    <header class="portal-header">
+      <div class="portal-header-inner">
+        <div style="display:flex; align-items:center; gap:12px;">
+          <div class="brand-badge md">
+            {{ icon("shield_person", 24) }}
+          </div>
+          <div>
+            <h1 class="headline-lg">Ứng dụng này ghi nhận gì về em?</h1>
+            <p class="body-md muted" style="margin:2px 0 0;">
+              OpenGuard Kids luôn minh bạch với em và bố mẹ về mọi thông tin được lưu lại.
+            </p>
+          </div>
+        </div>
+
+        {% if is_child_authenticated %}
+          <a href="/child/report" class="btn btn-ghost">
+            {{ icon("arrow_back", 18) }}
+            <span>Quay lại trang của em</span>
+          </a>
+        {% else %}
+          <a href="/child/login" class="btn btn-primary">
+            {{ icon("person", 18) }}
+            <span>Đăng nhập xem báo cáo</span>
+          </a>
+        {% endif %}
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="portal-main">
+      <!-- 2-Column Comparison (Stitch Screen 7) -->
+      <section class="grid-2" style="align-items:stretch;">
+        <!-- Left: Có ghi nhận -->
+        <article class="tone-success-card">
+          <header style="display:flex; align-items:center; gap:12px;">
+            <div style="width:48px; height:48px; border-radius:var(--radius-md); background:var(--success); color:var(--on-success); display:flex; align-items:center; justify-content:center; flex-shrink:0;">
+              {{ icon("check_circle", 26) }}
+            </div>
+            <div>
+              <h2 class="headline-md">Có ghi nhận</h2>
+              <p class="body-sm" style="margin:2px 0 0;">
+                Chỉ những thông tin cơ bản để tính giờ dùng máy và bảo vệ em
+              </p>
+            </div>
+          </header>
+
+          <div style="display:flex; flex-direction:column; gap:12px;">
+            <div style="border-radius:var(--radius-md); background:var(--surface-lowest); color:var(--text); padding:16px; display:flex; align-items:center; gap:12px;">
+              <span style="color:var(--success);">{{ icon("apps", 24) }}</span>
+              <div>
+                <div class="title-md">Tên ứng dụng</div>
+                <div class="body-sm muted">Ví dụ: Scratch Desktop, Microsoft Word, Zoom</div>
+              </div>
+            </div>
+
+            <div style="border-radius:var(--radius-md); background:var(--surface-lowest); color:var(--text); padding:16px; display:flex; align-items:center; gap:12px;">
+              <span style="color:var(--success);">{{ icon("language", 24) }}</span>
+              <div>
+                <div class="title-md">Tên miền website chính</div>
+                <div class="body-sm muted">Ví dụ: chỉ ghi khanacademy.org, không ghi trang con</div>
+              </div>
+            </div>
+
+            <div style="border-radius:var(--radius-md); background:var(--surface-lowest); color:var(--text); padding:16px; display:flex; align-items:center; gap:12px;">
+              <span style="color:var(--success);">{{ icon("hourglass_bottom", 24) }}</span>
+              <div>
+                <div class="title-md">Thời lượng sử dụng</div>
+                <div class="body-sm muted">Tổng số phút em dùng máy tính mỗi ngày</div>
+              </div>
+            </div>
+
+            <div style="border-radius:var(--radius-md); background:var(--surface-lowest); color:var(--text); padding:16px; display:flex; align-items:center; gap:12px;">
+              <span style="color:var(--success);">{{ icon("schedule", 24) }}</span>
+              <div>
+                <div class="title-md">Thời điểm truy cập hoặc bị chặn</div>
+                <div class="body-sm muted">Giờ mở ứng dụng hoặc giờ trang web bị chặn</div>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- Right: KHÔNG bao giờ ghi nhận -->
+        <article class="tone-error-card">
+          <header style="display:flex; align-items:center; gap:12px;">
+            <div style="width:48px; height:48px; border-radius:var(--radius-md); background:var(--error); color:var(--on-error); display:flex; align-items:center; justify-content:center; flex-shrink:0;">
+              {{ icon("lock", 26) }}
+            </div>
+            <div>
+              <h2 class="headline-md">KHÔNG bao giờ ghi nhận</h2>
+              <p class="body-sm" style="margin:2px 0 0;">
+                Quyền riêng tư của em luôn được bảo vệ tuyệt đối
+              </p>
+            </div>
+          </header>
+
+          <div style="display:flex; flex-direction:column; gap:12px;">
+            <div style="border-radius:var(--radius-md); background:var(--surface-lowest); color:var(--text); padding:16px; display:flex; align-items:center; gap:12px;">
+              <span style="color:var(--error);">{{ icon("chat_bubble_outline", 24) }}</span>
+              <div>
+                <div class="title-md">Tin nhắn trò chuyện</div>
+                <div class="body-sm muted">Không đọc bất kỳ tin nhắn nào em gửi cho bạn bè hay thầy cô</div>
+              </div>
+            </div>
+
+            <div style="border-radius:var(--radius-md); background:var(--surface-lowest); color:var(--text); padding:16px; display:flex; align-items:center; gap:12px;">
+              <span style="color:var(--error);">{{ icon("keyboard", 24) }}</span>
+              <div>
+                <div class="title-md">Phím gõ trên bàn phím</div>
+                <div class="body-sm muted">Không lưu mật khẩu, bài viết hay bất kỳ chữ nào em gõ</div>
+              </div>
+            </div>
+
+            <div style="border-radius:var(--radius-md); background:var(--surface-lowest); color:var(--text); padding:16px; display:flex; align-items:center; gap:12px;">
+              <span style="color:var(--error);">{{ icon("no_photography", 24) }}</span>
+              <div>
+                <div class="title-md">Ảnh chụp màn hình hay camera</div>
+                <div class="body-sm muted">Không bao giờ chụp lén màn hình hay bật webcam của em</div>
+              </div>
+            </div>
+
+            <div style="border-radius:var(--radius-md); background:var(--surface-lowest); color:var(--text); padding:16px; display:flex; align-items:center; gap:12px;">
+              <span style="color:var(--error);">{{ icon("link_off", 24) }}</span>
+              <div>
+                <div class="title-md">Địa chỉ URL chi tiết</div>
+                <div class="body-sm muted">Không lưu đường dẫn đầy đủ của từng video hay bài học cụ thể</div>
+              </div>
+            </div>
+          </div>
+        </article>
+      </section>
+
+      <!-- Transparency Notes -->
+      <section class="grid-2">
+        <article class="card" style="flex-direction:row; align-items:center; gap:16px;">
+          <div style="width:48px; height:48px; border-radius:var(--radius-md); background:var(--secondary-container); color:var(--on-secondary-container); display:flex; align-items:center; justify-content:center; flex-shrink:0;">
+            {{ icon("auto_delete", 26) }}
+          </div>
+          <div>
+            <h3 class="title-lg">Tự động xóa sau 90 ngày</h3>
+            <p class="body-md muted" style="margin:4px 0 0;">
+              Mọi số liệu cũ hơn <strong class="tabular-nums" style="color:var(--text);">90 ngày</strong> sẽ tự động được xóa vĩnh viễn khỏi hệ thống.
+            </p>
+          </div>
+        </article>
+
+        <article class="card" style="flex-direction:row; align-items:center; gap:16px;">
+          <div style="width:48px; height:48px; border-radius:var(--radius-md); background:var(--surface); color:var(--primary); display:flex; align-items:center; justify-content:center; flex-shrink:0;">
+            {{ icon("handshake", 26) }}
+          </div>
+          <div>
+            <h3 class="title-lg">Em và bố/mẹ xem cùng một báo cáo</h3>
+            <p class="body-md muted" style="margin:4px 0 0;">
+              Không có báo cáo bí mật nào: những gì bố mẹ xem được thì em cũng thấy y hệt như vậy.
+            </p>
+          </div>
+        </article>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

@@ -1,3 +1,4 @@
+{% from "_icons.html" import icon %}
 <!DOCTYPE html>
 <html lang="vi">
 <head>
@@ -8,194 +9,349 @@
   <link rel="stylesheet" href="/dashboard/static/styles.css" />
 </head>
 <body>
-  <header class="topbar" style="background: linear-gradient(135deg, #065f46 0%, #047857 55%, #0284c7 100%);">
-    <div class="topbar-inner">
-      <div class="brand">
-        <span class="brand-dot" style="background:#fde68a;"></span>
-        OpenGuard Kids · Góc minh bạch của {{ child.name }}
-      </div>
-      <div class="user-bar">
-        <span class="user-pill">{{ user.username }} ({{ child.age_group }} tuổi)</span>
-        <form method="post" action="/child/logout" style="margin:0;">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-          <button type="submit" class="btn btn-outline-light">Đăng xuất</button>
-        </form>
-      </div>
-    </div>
-  </header>
+  <div style="min-height:100vh; display:flex; flex-direction:column;">
+    <!-- Top Header Bar (Stitch Screen 6) -->
+    <header class="portal-header">
+      <div class="portal-header-inner">
+        <div style="display:flex; align-items:center; gap:12px;">
+          <div class="brand-badge md">
+            {{ icon("shield_person", 24) }}
+          </div>
+          <div style="display:flex; flex-direction:column; gap:2px;">
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <h1 class="headline-lg">Chào {{ child.name }}!</h1>
+              <span class="badge sm">Chế độ chỉ xem</span>
+            </div>
+            <p class="body-md muted" style="margin:0;">
+              Hôm nay em đã dùng gì trên {{ policy_summary.primary_device_name }} ({{ child.age_group }} tuổi)
+            </p>
+          </div>
+        </div>
 
-  <main class="container">
-    <section class="card">
-      <div class="card-title">
-        <span>Hôm nay em đã dùng gì?</span>
-        <div class="btn-row">
-          <button class="btn btn-sm {% if range_type == 'day' %}btn-primary{% else %}btn-ghost{% endif %}"
-                  hx-get="/child/report-partial?range=day&date={{ target_date }}"
-                  hx-target="#child-report-container"
-                  hx-swap="innerHTML">Hôm nay</button>
-          <button class="btn btn-sm {% if range_type == 'week' %}btn-primary{% else %}btn-ghost{% endif %}"
-                  hx-get="/child/report-partial?range=week&date={{ target_date }}"
-                  hx-target="#child-report-container"
-                  hx-swap="innerHTML">7 ngày qua</button>
+        <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+          <span class="badge online" role="status">
+            <span class="badge-dot"></span>
+            <span>Đang hoạt động</span>
+          </span>
+
+          <div role="group" aria-label="Chọn khoảng thời gian" class="segmented-tabs">
+            <button id="btn-today"
+                    type="button"
+                    aria-pressed="{{ 'true' if range_type == 'day' else 'false' }}"
+                    class="seg-tab {% if range_type == 'day' %}active{% endif %}"
+                    onclick="switchChildPeriod('day')"
+                    hx-get="/child/report-partial?range=day&date={{ target_date }}"
+                    hx-target="#child-report-container"
+                    hx-swap="innerHTML">Hôm nay</button>
+            <button id="btn-week"
+                    type="button"
+                    aria-pressed="{{ 'true' if range_type == 'week' else 'false' }}"
+                    class="seg-tab {% if range_type == 'week' %}active{% endif %}"
+                    onclick="switchChildPeriod('week')"
+                    hx-get="/child/report-partial?range=week&date={{ target_date }}"
+                    hx-target="#child-report-container"
+                    hx-swap="innerHTML">Tuần này</button>
+          </div>
+
+          <form method="post" action="/child/logout" style="margin:0;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+            <button type="submit" class="btn btn-ghost btn-sm">
+              {{ icon("logout", 16) }}
+              <span>Đăng xuất</span>
+            </button>
+          </form>
         </div>
       </div>
+    </header>
 
-      <p class="muted" style="margin-top:0;">
-        Số liệu ở đây giống hệt báo cáo bố mẹ đang xem — mọi thứ đều rõ ràng và công khai với em (NT5).
-      </p>
-
-      <div id="child-report-container">
+    <!-- Main Content Container -->
+    <main class="portal-main">
+      <!-- Dynamic Period Content (Usage Card + Schedule + Activity & Requests) -->
+      <div id="child-report-container" style="display:flex; flex-direction:column; gap:24px;">
         {% include "child/partials/report_body.html" %}
       </div>
-    </section>
 
-    <section class="card">
-      <h2 class="card-title">Ứng dụng này ghi nhận gì về em? (NT1 &amp; NT2)</h2>
-      <p class="muted" style="margin-top:0;">
-        OpenGuard Kids là công cụ đồng hành giúp em học tập và dùng máy tính cân bằng, <strong>không phải phần mềm theo dõi lén</strong>.
-      </p>
+      <!-- 3. Transparent Policy Change History (Stitch Screen 6) -->
+      <section aria-label="Lịch sử thay đổi luật minh bạch">
+        <article class="card">
+          <header style="display:flex; align-items:center; gap:12px;">
+            <div style="width:40px; height:40px; border-radius:var(--radius-md); background:var(--surface); color:var(--primary); display:flex; align-items:center; justify-content:center; flex-shrink:0;">
+              {{ icon("history", 22) }}
+            </div>
+            <div>
+              <h2 class="headline-md">Lịch sử thay đổi luật (Minh bạch)</h2>
+              <p class="body-sm muted" style="margin:2px 0 0;">
+                Mọi thay đổi về giờ chơi hay danh sách trang web đều được ghi lại rõ ràng để em cùng biết (NT5).
+              </p>
+            </div>
+          </header>
 
-      <div class="grid-2">
-        <div class="alert" style="margin:0; background: var(--success-soft); border-color: #a7f3d0; color: #065f46;">
-          <strong>Ứng dụng CÓ ghi nhận:</strong>
-          <ul style="margin:8px 0 0; padding-left:18px;">
-            <li>Tổng số phút em dùng máy tính trong ngày.</li>
-            <li>Tên ứng dụng em mở (ví dụ: <code>chrome.exe</code>, <code>word.exe</code>).</li>
-            <li>Tên trang web chính (chỉ tên miền cấp hai như <code>wikipedia.org</code>).</li>
-            <li>Số lần một ứng dụng hoặc trang web bị chặn và các yêu cầu em gửi cho bố mẹ.</li>
-          </ul>
-        </div>
-
-        <div class="alert" style="margin:0; background: var(--primary-soft); border-color: #bfdbfe; color: #1e3a8a;">
-          <strong>Ứng dụng KHÔNG BAO GIỜ ghi nhận:</strong>
-          <ul style="margin:8px 0 0; padding-left:18px;">
-            <li><strong>KHÔNG</strong> chụp ảnh màn hình máy tính của em.</li>
-            <li><strong>KHÔNG</strong> ghi lại những phím em đã gõ.</li>
-            <li><strong>KHÔNG</strong> đọc tin nhắn, bài viết hay tiêu đề cửa sổ riêng tư.</li>
-            <li><strong>KHÔNG</strong> lưu đường dẫn URL chi tiết từng trang em đọc.</li>
-          </ul>
-        </div>
-      </div>
-
-      <div class="alert" style="margin-top:12px; margin-bottom:0; font-size:13px;">
-        <strong>Cam kết kỹ thuật từ máy chủ:</strong> {{ report.data_collection_notice }}
-      </div>
-    </section>
-
-    <section class="card">
-      <h2 class="card-title">Luật đang áp dụng cho em (Phiên bản v{{ policy_summary.policy_version }})</h2>
-      <div class="grid-2">
-        <div>
-          <p style="margin:0 0 8px;">
-            <strong>Thời gian mỗi ngày:</strong>
-            Ngày thường <strong>{{ policy_summary.weekday_minutes }} phút</strong> ·
-            Cuối tuần <strong>{{ policy_summary.weekend_minutes }} phút</strong>.
-          </p>
-          <p style="margin:0 0 8px;">
-            <strong>Tìm kiếm an toàn (SafeSearch):</strong>
-            {% if policy_summary.safe_search %}
-              <span class="badge active">Đang bật</span>
+          <div class="surface-box divide-list" style="padding:0; overflow:hidden;">
+            {% for log in audit_logs %}
+              <div style="padding:12px 16px; display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap;">
+                <div style="display:flex; align-items:center; gap:12px;">
+                  <span style="color:var(--primary);">{{ icon("schedule", 20) }}</span>
+                  <span class="body-md">
+                    <strong>{{ log.actor_username }}</strong> ({{ log.action_label }}): {{ log.summary }}
+                  </span>
+                </div>
+                <span class="body-sm muted tabular-nums">{{ log.timestamp }}</span>
+              </div>
             {% else %}
-              <span class="badge">Đang tắt</span>
-            {% endif %}
-          </p>
-          <p style="margin:0;">
-            <strong>Các nhóm web đang hạn chế:</strong>
-            {% if policy_summary.blocked_categories_vi %}
-              {{ policy_summary.blocked_categories_vi | join(', ') }}
-            {% else %}
-              <span class="muted">Không có nhóm nào bị chặn</span>
-            {% endif %}
-          </p>
-        </div>
-
-        <div>
-          <p style="margin:0 0 6px;">
-            <strong>Các trang thiết yếu luôn được phép truy cập (NT6):</strong>
-          </p>
-          <div style="display:flex; flex-wrap:wrap; gap:6px;">
-            {% for dom in policy_summary.always_allow_domains %}
-              <span class="badge active"><code>{{ dom }}</code></span>
-            {% else %}
-              <span class="muted">Chưa cấu hình danh sách miễn chặn.</span>
+              <div style="padding:14px 16px;" class="body-sm muted">
+                Chưa có thay đổi luật nào được ghi nhận.
+              </div>
             {% endfor %}
           </div>
-          <p class="muted" style="margin:8px 0 0; font-size:13px;">
-            Nếu em cần thêm giờ làm bài hoặc thấy một trang học tập bị chặn nhầm, hãy bấm nút <strong>Xin thêm giờ</strong> hoặc <strong>Báo chặn nhầm</strong> trên biểu tượng góc phải màn hình (Tray).
-          </p>
+        </article>
+      </section>
+
+      <!-- 4. "Ứng dụng này ghi nhận gì?" 2-Column Comparison (Stitch Screen 6) -->
+      <section aria-label="Cam kết minh bạch dữ liệu">
+        <article class="card">
+          <header style="display:flex; align-items:center; gap:12px;">
+            <div style="width:40px; height:40px; border-radius:var(--radius-md); background:var(--surface); color:var(--primary); display:flex; align-items:center; justify-content:center; flex-shrink:0;">
+              {{ icon("visibility", 22) }}
+            </div>
+            <div>
+              <h2 class="headline-md">Ứng dụng này ghi nhận gì về em?</h2>
+              <p class="body-sm muted" style="margin:2px 0 0;">
+                OpenGuard Kids tôn trọng quyền riêng tư của em và chỉ ghi nhận những thông tin cần thiết (NT1 &amp; NT2).
+              </p>
+            </div>
+          </header>
+
+          <div class="grid-2">
+            <div class="tone-success-card" style="padding:20px; border-color:transparent;">
+              <div style="display:flex; align-items:center; gap:8px;">
+                {{ icon("check_circle", 22) }}
+                <h3 class="title-lg">Có ghi nhận</h3>
+              </div>
+              <ul style="margin:0; padding-left:18px; display:flex; flex-direction:column; gap:6px;">
+                <li>Thời gian dùng máy mỗi ngày</li>
+                <li>Tên ứng dụng đã mở (ví dụ: Scratch, Word)</li>
+                <li>Tên miền website chính (ví dụ: khanacademy.org)</li>
+                <li>Số lần ứng dụng hoặc trang web bị chặn</li>
+              </ul>
+            </div>
+
+            <div class="tone-error-card" style="padding:20px; border-color:transparent;">
+              <div style="display:flex; align-items:center; gap:8px;">
+                {{ icon("block", 22) }}
+                <h3 class="title-lg">KHÔNG bao giờ ghi nhận</h3>
+              </div>
+              <ul style="margin:0; padding-left:18px; display:flex; flex-direction:column; gap:6px;">
+                <li>Nội dung tin nhắn trò chuyện của em</li>
+                <li>Các phím em gõ trên bàn phím</li>
+                <li>Không chụp ảnh màn hình hay bật camera</li>
+                <li>Địa chỉ trang chi tiết (URL đầy đủ của từng bài viết)</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="alert" style="margin:0;">
+            {{ icon("verified_user", 18) }}
+            <span><strong>Cam kết kỹ thuật từ máy chủ:</strong> {{ report.data_collection_notice }}</span>
+          </div>
+        </article>
+      </section>
+
+      <!-- 5. Persistent Emergency Safety & School Access Footer (Stitch Screen 6, NT6) -->
+      <footer aria-label="An toàn khẩn cấp và quyền truy cập học tập" class="tone-secondary-banner">
+        <div style="display:flex; align-items:center; gap:14px; flex:1; min-width:260px;">
+          <div style="width:40px; height:40px; border-radius:9999px; background:var(--secondary); color:var(--on-secondary); display:flex; align-items:center; justify-content:center; flex-shrink:0;">
+            {{ icon("support_agent", 20) }}
+          </div>
+          <div style="display:flex; flex-direction:column; gap:2px;">
+            <p class="title-md" style="margin:0;">
+              An toàn khẩn cấp: Tổng đài quốc gia bảo vệ trẻ em <span class="tabular-nums">111</span> (Miễn phí, 24/7)
+            </p>
+            <p class="body-sm" style="margin:0;">
+              Các trang học tập &amp; bảo vệ trẻ em luôn được miễn chặn:
+              <strong>{{ policy_summary.always_allow_domains | join(', ') }}</strong>.
+            </p>
+          </div>
+        </div>
+        <a href="/child/privacy" class="btn btn-ghost btn-sm" style="flex-shrink:0;">
+          {{ icon("shield", 18) }}
+          <span>Ứng dụng ghi nhận gì về em?</span>
+        </a>
+      </footer>
+    </main>
+  </div>
+
+  <!-- Modal 8a: Xin thêm giờ (Stitch Screen 8a) -->
+  <dialog id="modal-extra-time" class="ogk-modal" aria-labelledby="modal-extra-time-title">
+    <form id="form-extra-time"
+          onsubmit="event.preventDefault(); submitChildRequestModal(this, 'modal-extra-time', 'extra-time-feedback', 'Đã gửi yêu cầu xin thêm giờ tới bố/mẹ!');"
+          style="display:flex; flex-direction:column; gap:18px;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+      <input type="hidden" name="req_type" value="extra_time" />
+      <input id="modal-extra-minutes-input" type="hidden" name="subject" value="15" />
+
+      <header style="display:flex; align-items:flex-start; justify-content:space-between; gap:12px;">
+        <div style="display:flex; align-items:center; gap:12px;">
+          <div style="width:40px; height:40px; border-radius:var(--radius-md); background:var(--secondary-container); color:var(--on-secondary-container); display:flex; align-items:center; justify-content:center; flex-shrink:0;">
+            {{ icon("more_time", 22) }}
+          </div>
+          <div>
+            <h2 id="modal-extra-time-title" class="headline-md">Xin thêm giờ</h2>
+            <p class="body-sm muted" style="margin:2px 0 0;">Gửi lời nhắn để bố/mẹ xem xét mở thêm thời gian cho em.</p>
+          </div>
+        </div>
+        <button type="button" aria-label="Đóng" class="btn btn-ghost btn-sm" style="padding:6px;" onclick="document.getElementById('modal-extra-time').close()">
+          {{ icon("close", 18) }}
+        </button>
+      </header>
+
+      <div style="display:flex; flex-direction:column; gap:8px;">
+        <span class="field-label">Chọn nhanh mức thời gian đề nghị</span>
+        <div class="grid-2">
+          <button id="child-pick-15" type="button" aria-pressed="true" onclick="selectChildDuration(15)" class="btn btn-primary tabular-nums">+15 phút</button>
+          <button id="child-pick-30" type="button" aria-pressed="false" onclick="selectChildDuration(30)" class="btn btn-ghost tabular-nums">+30 phút</button>
         </div>
       </div>
-    </section>
 
-    <section class="card">
-      <h2 class="card-title">Yêu cầu em đã gửi &amp; phản hồi của bố mẹ (NT3)</h2>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Thời điểm (UTC)</th>
-              <th>Loại yêu cầu</th>
-              <th>Nội dung</th>
-              <th>Trạng thái</th>
-              <th>Phản hồi của bố mẹ</th>
-            </tr>
-          </thead>
-          <tbody>
-            {% for req in requests_list %}
-              <tr>
-                <td><code>{{ req.created_at }}</code></td>
-                <td><strong>{{ req.type_label }}</strong></td>
-                <td>
-                  <code>{{ req.subject }}</code>
-                  {% if req.message %}<div class="muted" style="font-size:13px;">{{ req.message }}</div>{% endif %}
-                </td>
-                <td>
-                  <span class="badge {% if req.status == 'approved' %}active{% elif req.status == 'rejected' %}revoked{% endif %}">
-                    {{ req.status_label }}
-                  </span>
-                </td>
-                <td>{{ req.parent_reply or '-' }}</td>
-              </tr>
-            {% else %}
-              <tr><td colspan="5" class="muted">Em chưa gửi yêu cầu nào.</td></tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-    </section>
+      <label class="field">
+        <span class="field-label">Lý do ngắn gửi bố/mẹ</span>
+        <textarea name="message" rows="3" placeholder="Ví dụ: Em cần thêm thời gian nộp bài tập Scratch trên lớp tin học ạ."></textarea>
+      </label>
 
-    <section class="card">
-      <h2 class="card-title">Lịch sử thay đổi luật (Audit Log — NT5)</h2>
-      <p class="muted" style="margin-top:0;">
-        Mỗi khi bố mẹ thay đổi thời gian, thêm/bớt luật chặn hoặc gửi lệnh, hệ thống đều ghi lại tại đây để em luôn biết rõ.
-      </p>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Thời điểm (UTC)</th>
-              <th>Người thực hiện</th>
-              <th>Hành động</th>
-              <th>Chi tiết</th>
-            </tr>
-          </thead>
-          <tbody>
-            {% for log in audit_logs %}
-              <tr>
-                <td><code>{{ log.timestamp }}</code></td>
-                <td><strong>{{ log.actor_username }}</strong> <span class="muted">({{ log.actor_role }})</span></td>
-                <td>{{ log.action_label }}</td>
-                <td style="max-width:340px; word-break:break-word; font-size:13px;">{{ log.summary }}</td>
-              </tr>
-            {% else %}
-              <tr><td colspan="4" class="muted">Chưa có thay đổi luật nào được ghi nhận.</td></tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-    </section>
-  </main>
+      <div id="extra-time-feedback" hidden role="status"></div>
+
+      <footer style="display:flex; justify-content:flex-end; gap:10px; padding-top:12px; border-top:1px solid var(--outline-variant);">
+        <button type="button" class="btn btn-ghost" onclick="document.getElementById('modal-extra-time').close()">Hủy</button>
+        <button type="submit" class="btn btn-primary">Gửi yêu cầu</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- Modal 8b: Em nghĩ trang này bị chặn nhầm (Stitch Screen 8b) -->
+  <dialog id="modal-unblock-domain" class="ogk-modal" aria-labelledby="modal-unblock-title">
+    <form id="form-unblock-domain"
+          onsubmit="event.preventDefault(); submitChildRequestModal(this, 'modal-unblock-domain', 'unblock-feedback', 'Đã gửi tên miền để bố/mẹ xem xét!');"
+          style="display:flex; flex-direction:column; gap:18px;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+      <input type="hidden" name="req_type" value="unblock_domain" />
+
+      <header style="display:flex; align-items:flex-start; justify-content:space-between; gap:12px;">
+        <div style="display:flex; align-items:center; gap:12px;">
+          <div style="width:40px; height:40px; border-radius:var(--radius-md); background:var(--warning-container); color:var(--on-warning-container); display:flex; align-items:center; justify-content:center; flex-shrink:0;">
+            {{ icon("flag", 22) }}
+          </div>
+          <div>
+            <h2 id="modal-unblock-title" class="headline-md">Em nghĩ trang này bị chặn nhầm</h2>
+            <p class="body-sm muted" style="margin:2px 0 0;">Nhờ bố/mẹ kiểm tra và mở lại trang web học tập hữu ích.</p>
+          </div>
+        </div>
+        <button type="button" aria-label="Đóng" class="btn btn-ghost btn-sm" style="padding:6px;" onclick="document.getElementById('modal-unblock-domain').close()">
+          {{ icon("close", 18) }}
+        </button>
+      </header>
+
+      <label class="field">
+        <span class="field-label">Tên miền website</span>
+        <div class="input-icon-wrap">
+          <span class="input-icon-left">{{ icon("language", 18) }}</span>
+          <input id="modal-unblock-domain-input" type="text" name="subject" required placeholder="Ví dụ: khoahoc.edu.vn" class="input-has-left" />
+        </div>
+        <span class="body-sm muted">Hệ thống chỉ gửi tên miền chính, không lưu đường dẫn URL chi tiết (NT2).</span>
+      </label>
+
+      <label class="field">
+        <span class="field-label">Lý do ngắn gửi bố/mẹ</span>
+        <textarea name="message" rows="3" placeholder="Ví dụ: Đây là trang bài tập môn Khoa học cô giáo giao..."></textarea>
+      </label>
+
+      <div id="unblock-feedback" hidden role="status"></div>
+
+      <footer style="display:flex; justify-content:flex-end; gap:10px; padding-top:12px; border-top:1px solid var(--outline-variant);">
+        <button type="button" class="btn btn-ghost" onclick="document.getElementById('modal-unblock-domain').close()">Hủy</button>
+        <button type="submit" class="btn btn-primary">Gửi yêu cầu</button>
+      </footer>
+    </form>
+  </dialog>
 
   <script src="/dashboard/static/htmx-client.js"></script>
+  <script>
+    function switchChildPeriod(r) {
+      var btnT = document.getElementById("btn-today");
+      var btnW = document.getElementById("btn-week");
+      btnT.className = r === "day" ? "seg-tab active" : "seg-tab";
+      btnW.className = r === "week" ? "seg-tab active" : "seg-tab";
+      btnT.setAttribute("aria-pressed", r === "day" ? "true" : "false");
+      btnW.setAttribute("aria-pressed", r === "week" ? "true" : "false");
+    }
+
+    function selectChildDuration(mins) {
+      document.getElementById("modal-extra-minutes-input").value = String(mins);
+      var p15 = document.getElementById("child-pick-15");
+      var p30 = document.getElementById("child-pick-30");
+      p15.setAttribute("aria-pressed", mins === 15 ? "true" : "false");
+      p30.setAttribute("aria-pressed", mins === 30 ? "true" : "false");
+      p15.className = mins === 15 ? "btn btn-primary tabular-nums" : "btn btn-ghost tabular-nums";
+      p30.className = mins === 30 ? "btn btn-primary tabular-nums" : "btn btn-ghost tabular-nums";
+    }
+
+    function openExtraTimeModal() {
+      var fb = document.getElementById("extra-time-feedback");
+      fb.hidden = true;
+      fb.innerHTML = "";
+      selectChildDuration(15);
+      document.getElementById("modal-extra-time").showModal();
+    }
+
+    function openUnblockDomainModal() {
+      var fb = document.getElementById("unblock-feedback");
+      fb.hidden = true;
+      fb.innerHTML = "";
+      document.getElementById("modal-unblock-domain").showModal();
+    }
+
+    async function submitChildRequestModal(form, modalId, feedbackId, successText) {
+      var fb = document.getElementById(feedbackId);
+      var btn = form.querySelector('button[type="submit"]');
+      var meta = document.querySelector('meta[name="csrf-token"]');
+      var csrf = meta ? (meta.getAttribute("content") || "") : "";
+      fb.hidden = true;
+      btn.disabled = true;
+
+      try {
+        var resp = await fetch("/child/requests", {
+          method: "POST",
+          headers: { "HX-Request": "true", "X-CSRF-Token": csrf },
+          credentials: "same-origin",
+          body: new FormData(form)
+        });
+        var html = await resp.text();
+        var doc = new DOMParser().parseFromString(html, "text/html");
+        var alertEl = doc.querySelector(".alert");
+
+        if (resp.ok) {
+          var target = document.getElementById("child-requests-list");
+          if (target) target.innerHTML = html;
+          fb.className = "alert success";
+          fb.textContent = successText;
+          fb.hidden = false;
+          form.reset();
+          if (modalId === "modal-extra-time") selectChildDuration(15);
+          setTimeout(function () {
+            var dlg = document.getElementById(modalId);
+            if (dlg && dlg.open) dlg.close();
+          }, 800);
+        } else {
+          fb.className = "alert danger";
+          fb.textContent = alertEl ? alertEl.textContent.trim() : "Không thể gửi yêu cầu. Em hãy kiểm tra lại thông tin.";
+          fb.hidden = false;
+        }
+      } catch (err) {
+        fb.className = "alert danger";
+        fb.textContent = "Không kết nối được tới máy chủ. Em hãy thử lại sau.";
+        fb.hidden = false;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+  </script>
 </body>
 </html>

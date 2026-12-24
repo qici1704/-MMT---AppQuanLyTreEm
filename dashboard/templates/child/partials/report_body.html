@@ -1,137 +1,209 @@
-{% set quota_pct = ((report.total_active_minutes / report.quota_minutes) * 100) if report.quota_minutes > 0 else 0 %}
-{% set clamped_pct = 100 if quota_pct > 100 else (quota_pct | round(0)) %}
+{% from "_icons.html" import icon %}
+{% set used_min = report.total_active_minutes %}
+{% set quota_min = report.quota_minutes if report.range == 'day' else (report.quota_minutes * 7) %}
+{% set remaining_min = (quota_min - used_min) if quota_min > used_min else 0 %}
+{% set raw_pct = ((used_min / quota_min) * 100) if quota_min > 0 else 0 %}
+{% set clamped_pct = 100 if raw_pct > 100 else (raw_pct | round(0) | int) %}
 
-<div class="muted" style="margin-bottom:10px;">
-  Kỳ báo cáo: <strong>{{ 'Hôm nay' if report.range == 'day' else '7 ngày qua' }}</strong>
-  (<code>{{ report.from_date }}</code> → <code>{{ report.to_date }}</code>)
-</div>
+<!-- 1. Highlight Time Usage Card + 2 Action Buttons (Stitch Screen 6) -->
+<section aria-label="Thời gian sử dụng máy tính" style="display:flex; flex-direction:column; gap:16px;">
+  <article class="card pad-lg">
+    <div class="grid-12" style="align-items:center;">
+      <div class="col-4" style="display:flex; flex-direction:column; gap:4px;">
+        <span class="label-md muted">Thời gian đã dùng</span>
+        <span class="display-lg tabular-nums" style="color:var(--primary);">
+          {{ used_min | minutes_vi }}
+        </span>
+        <span class="body-sm muted tabular-nums">
+          {{ used_min }}p / {{ quota_min }} phút ({{ 'hôm nay' if report.range == 'day' else '7 ngày qua' }})
+        </span>
+      </div>
 
-<div class="grid-4" style="margin-bottom:16px;">
-  <div class="kpi">
-    <div class="kpi-label">Thời gian em đã dùng</div>
-    <div class="kpi-val">{{ report.total_active_minutes }}p</div>
-    <div class="kpi-sub">Hạn mức ngày: {{ report.quota_minutes }} phút</div>
-  </div>
-  <div class="kpi">
-    <div class="kpi-label">Ứng dụng bị chặn</div>
-    <div class="kpi-val">{{ report.blocked_counts.app }}</div>
-    <div class="kpi-sub">Lần ngoài danh sách cho phép</div>
-  </div>
-  <div class="kpi">
-    <div class="kpi-label">Trang web bị chặn</div>
-    <div class="kpi-val">{{ report.blocked_counts.domain }}</div>
-    <div class="kpi-sub">Lần chặn qua bộ lọc DNS</div>
-  </div>
-  <div class="kpi">
-    <div class="kpi-label">Yêu cầu em đã gửi</div>
-    <div class="kpi-val">{{ report.requests_summary.pending }}</div>
-    <div class="kpi-sub">Chờ duyệt ({{ report.requests_summary.approved }} đồng ý)</div>
-  </div>
-</div>
+      <div class="col-4" style="display:flex; flex-direction:column; gap:4px; border-left:1px solid var(--outline-variant); padding-left:20px;">
+        <span class="label-md muted">Thời gian còn lại</span>
+        <span class="display-lg tabular-nums" style="color:var(--secondary);">
+          {{ remaining_min | minutes_vi }}
+        </span>
+        <span class="body-sm muted tabular-nums">
+          {% if report.range == 'day' %}
+            Khung giờ kết thúc hôm nay: {{ policy_summary.curfew_label }}
+          {% else %}
+            Hạn mức ngày hiện tại: {{ report.quota_minutes }} phút/ngày
+          {% endif %}
+        </span>
+      </div>
 
-{% if report.range == 'day' %}
-  <div style="margin-bottom:16px;">
-    <div class="bar-meta">
-      <span><strong>Tiến độ hạn mức hôm nay</strong></span>
-      <span>{{ report.total_active_minutes }} / {{ report.quota_minutes }} phút ({{ clamped_pct }}%)</span>
-    </div>
-    <div class="bar-track" style="height:12px;">
-      <div class="bar-fill {% if quota_pct >= 90 %}danger{% endif %}" style="width: {{ clamped_pct }}%;"></div>
-    </div>
-  </div>
-{% endif %}
-
-<!-- Biểu đồ cột thời lượng theo giờ (ngày) / theo ngày (tuần) đồng nhất với Dashboard phụ huynh (F3, NT5) -->
-<div class="chart-card">
-  <div class="chart-header">
-    <strong>
-      {% if report.range == 'day' %}
-        Biểu đồ thời lượng em dùng theo giờ hôm nay (00h – 23h)
-      {% else %}
-        Biểu đồ thời lượng em dùng theo ngày trong tuần (7 ngày)
-      {% endif %}
-    </strong>
-    <span class="muted">Đơn vị: phút · Hạn mức ngày: {{ report.quota_minutes }}p</span>
-  </div>
-  {% set max_tl = namespace(sec=60) %}
-  {% for slot in report.timeline %}
-    {% if slot.duration_sec > max_tl.sec %}
-      {% set max_tl.sec = slot.duration_sec %}
-    {% endif %}
-  {% endfor %}
-  <div class="chart-scroll">
-    <div class="chart-bars {% if report.range == 'day' %}hourly{% endif %}">
-      {% for slot in report.timeline %}
-        {% set pct = ((slot.duration_sec / max_tl.sec) * 100) | round(0) | int %}
-        <div class="chart-col" title="{{ slot.label }}: {{ slot.minutes }} phút (chặn: {{ slot.blocked_count }})">
-          <div class="chart-val">{% if slot.minutes > 0 %}{{ slot.minutes }}p{% endif %}</div>
-          <div class="chart-bar {% if slot.duration_sec == 0 %}zero{% elif slot.blocked_count > 0 %}has-block{% endif %}"
-               style="height: {{ pct if slot.duration_sec > 0 else 2 }}%;"></div>
-          <div class="chart-label">{{ slot.label }}</div>
+      <div class="col-4 surface-box lg" style="display:flex; flex-direction:column; gap:8px;">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+          <span class="label-md">Tiến độ {{ 'hôm nay' if report.range == 'day' else '7 ngày' }}</span>
+          <span class="label-lg tabular-nums" style="color:var(--primary);">{{ clamped_pct }}%</span>
         </div>
+        <div class="progress-track lg" role="progressbar" aria-valuenow="{{ clamped_pct }}" aria-valuemin="0" aria-valuemax="100" aria-label="Tiến độ thời gian sử dụng">
+          <div class="progress-fill {% if raw_pct >= 90 %}danger{% endif %}" style="width:{{ clamped_pct }}%;"></div>
+        </div>
+        <span class="body-sm muted">
+          Nhớ đứng dậy vươn vai và nghỉ mắt sau mỗi 45 phút nhé!
+        </span>
+      </div>
+    </div>
+
+    <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:14px; padding-top:16px; border-top:1px solid var(--outline-variant);">
+      <span class="body-md muted">
+        Em cần thêm thời gian học bài hay thấy trang web học tập bị chặn nhầm?
+      </span>
+      <div class="btn-row">
+        <button type="button" class="btn btn-primary" onclick="openExtraTimeModal()">
+          {{ icon("more_time", 18) }}
+          <span>Xin thêm giờ</span>
+        </button>
+        <button type="button" class="btn btn-ghost" onclick="openUnblockDomainModal()">
+          {{ icon("flag", 18) }}
+          <span>Em nghĩ trang này bị chặn nhầm</span>
+        </button>
+      </div>
+    </div>
+  </article>
+
+  <!-- Khung giờ được dùng máy hôm nay -->
+  <article class="card">
+    <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+      <div style="display:flex; align-items:center; gap:8px;">
+        <span style="color:var(--primary);">{{ icon("schedule", 20) }}</span>
+        <h2 class="title-lg">Khung giờ được dùng máy hôm nay (Luật v{{ policy_summary.policy_version }})</h2>
+      </div>
+      <div style="display:flex; align-items:center; gap:14px;">
+        <span style="display:inline-flex; align-items:center; gap:6px;" class="label-sm">
+          <span style="width:12px; height:12px; border-radius:4px; background:var(--success-container); border:1px solid var(--success); display:inline-block;"></span>
+          Được dùng máy
+        </span>
+        <span style="display:inline-flex; align-items:center; gap:6px;" class="label-sm muted">
+          <span style="width:12px; height:12px; border-radius:4px; background:var(--surface-high); border:1px solid var(--outline-variant); display:inline-block;"></span>
+          Giờ nghỉ / đi ngủ
+        </span>
+      </div>
+    </div>
+
+    <div class="grid-7">
+      {% for slot in policy_summary.today_schedule %}
+        {% if slot.allowed %}
+          <div style="border-radius:var(--radius-md); background:var(--success-container); border:1px solid var(--success); color:var(--on-success-container); padding:8px; text-align:center; display:flex; flex-direction:column; gap:2px;">
+            <span class="label-sm tabular-nums">{{ slot.label }}</span>
+            <span class="body-sm">Được dùng</span>
+          </div>
+        {% else %}
+          <div style="border-radius:var(--radius-md); background:var(--surface-high); border:1px solid var(--outline-variant); color:var(--text-muted); padding:8px; text-align:center; display:flex; flex-direction:column; gap:2px;">
+            <span class="label-sm tabular-nums">{{ slot.label }}</span>
+            <span class="body-sm">Giờ nghỉ</span>
+          </div>
+        {% endif %}
       {% endfor %}
     </div>
-  </div>
-</div>
+  </article>
+</section>
 
-<div class="grid-2" style="margin-bottom:14px;">
-  <div>
-    <h3 style="margin:0 0 10px; font-size:15.5px;">Top 10 ứng dụng em đã mở</h3>
-    {% set max_app = report.top_apps[0].duration_sec if report.top_apps and report.top_apps[0].duration_sec > 0 else 1 %}
-    {% for app in report.top_apps %}
-      <div class="bar-row">
-        <div class="bar-meta">
-          <span><strong>{{ app.app_name }}</strong></span>
-          <span>{{ app.minutes }} phút ({{ app.count }} phiên)</span>
+<!-- 2. Main 2-Column Row: Hoạt động của em + Trạng thái yêu cầu em đã gửi -->
+<section class="grid-12" style="align-items:stretch;">
+  <div class="col-6">
+    <article class="card" style="height:100%;">
+      <header style="display:flex; align-items:center; gap:12px;">
+        <div style="width:40px; height:40px; border-radius:var(--radius-md); background:var(--surface); color:var(--primary); display:flex; align-items:center; justify-content:center; flex-shrink:0;">
+          {{ icon("apps", 22) }}
         </div>
-        <div class="bar-track">
-          <div class="bar-fill" style="width: {{ ((app.duration_sec / max_app) * 100) | round(0) }}%;"></div>
+        <div>
+          <h2 class="headline-md">Hoạt động của em ({{ 'Hôm nay' if report.range == 'day' else '7 ngày qua' }})</h2>
+          <p class="body-sm muted" style="margin:2px 0 0;">
+            Các ứng dụng và tên miền chính em đã mở (Chặn: {{ report.blocked_counts.app }} ứng dụng · {{ report.blocked_counts.domain }} website)
+          </p>
         </div>
-      </div>
-    {% else %}
-      <p class="muted">Chưa có ứng dụng nào được ghi nhận trong kỳ này.</p>
-    {% endfor %}
-  </div>
+      </header>
 
-  <div>
-    <h3 style="margin:0 0 10px; font-size:15.5px;">Top 10 trang web (chỉ tên miền chính)</h3>
-    {% set max_dom = report.top_domains[0].total_count if report.top_domains and report.top_domains[0].total_count > 0 else 1 %}
-    {% for dom in report.top_domains %}
-      <div class="bar-row">
-        <div class="bar-meta">
-          <span><code>{{ dom.domain }}</code></span>
-          <span>{{ dom.total_count }} lượt {% if dom.blocked_count %}(chặn {{ dom.blocked_count }}){% endif %}</span>
-        </div>
-        <div class="bar-track">
-          <div class="bar-fill {% if dom.blocked_count %}danger{% endif %}" style="width: {{ ((dom.total_count / max_dom) * 100) | round(0) }}%;"></div>
-        </div>
-      </div>
-    {% else %}
-      <p class="muted">Chưa có trang web nào được ghi nhận trong kỳ này.</p>
-    {% endfor %}
-  </div>
-</div>
-
-{% if report.recent_blocks %}
-  <h3 style="margin:12px 0 8px; font-size:15.5px;">Các lần bị chặn gần nhất</h3>
-  <div class="table-wrap">
-    <table>
-      <thead>
-        <tr>
-          <th>Thời điểm (UTC)</th>
-          <th>Loại</th>
-          <th>Đối tượng</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for b in report.recent_blocks %}
-          <tr>
-            <td><code>{{ b.ts }}</code></td>
-            <td><span class="badge revoked">{{ 'Ứng dụng' if b.type == 'blocked_app' else 'Website' }}</span></td>
-            <td><code>{{ b.subject }}</code></td>
-          </tr>
+      <!-- Timeline Chart -->
+      <div>
+        <h3 class="title-md" style="margin-bottom:8px;">
+          {% if report.range == 'day' %}
+            Biểu đồ thời lượng em dùng theo giờ hôm nay (00h – 23h)
+          {% else %}
+            Biểu đồ thời lượng em dùng theo ngày trong tuần (7 ngày)
+          {% endif %}
+        </h3>
+        {% set max_tl = namespace(sec=60) %}
+        {% for slot in report.timeline %}
+          {% if slot.duration_sec > max_tl.sec %}
+            {% set max_tl.sec = slot.duration_sec %}
+          {% endif %}
         {% endfor %}
-      </tbody>
-    </table>
+        <div class="chart-scroll">
+          <div class="chart-bars {% if report.range == 'day' %}hourly{% endif %}" style="height:120px;">
+            {% for slot in report.timeline %}
+              {% set pct = ((slot.duration_sec / max_tl.sec) * 100) | round(0) | int %}
+              <div class="chart-col" title="{{ slot.label }}: {{ slot.minutes }} phút">
+                <div class="chart-val">{% if slot.minutes > 0 %}{{ slot.minutes }}p{% endif %}</div>
+                <div class="chart-bar {% if slot.duration_sec == 0 %}zero{% elif slot.blocked_count > 0 %}has-block{% endif %}"
+                     style="height: {{ pct if slot.duration_sec > 0 else 2 }}%;"></div>
+                <div class="chart-label">{{ slot.label }}</div>
+              </div>
+            {% endfor %}
+          </div>
+        </div>
+      </div>
+
+      <!-- Top Apps -->
+      <div style="display:flex; flex-direction:column; gap:8px;">
+        <h3 class="title-md">Ứng dụng em đã dùng</h3>
+        <div class="surface-box divide-list" style="padding:0; overflow:hidden;">
+          {% for app in report.top_apps %}
+            <div style="padding:10px 14px; display:flex; align-items:center; justify-content:space-between; gap:12px;">
+              <span class="body-md"><strong>{{ app.app_name }}</strong> <span class="muted">({{ app.count }} phiên)</span></span>
+              <span class="label-lg tabular-nums" style="color:var(--primary);">{{ app.minutes | minutes_vi }}</span>
+            </div>
+          {% else %}
+            <div style="padding:12px 14px;" class="body-sm muted">Chưa có ứng dụng nào được ghi nhận trong kỳ này.</div>
+          {% endfor %}
+        </div>
+      </div>
+
+      <!-- Top Websites -->
+      <div style="display:flex; flex-direction:column; gap:8px;">
+        <h3 class="title-md">Trang web đã truy cập hoặc bị chặn</h3>
+        <div class="surface-box divide-list" style="padding:0; overflow:hidden;">
+          {% for dom in report.top_domains %}
+            <div style="padding:10px 14px; display:flex; align-items:center; justify-content:space-between; gap:12px;">
+              <div style="display:flex; flex-direction:column;">
+                <span class="title-md"><code>{{ dom.domain }}</code></span>
+                <span class="body-sm muted tabular-nums">{{ dom.total_count }} lượt</span>
+              </div>
+              {% if dom.blocked_count %}
+                <span class="badge sm revoked">Bị chặn ({{ dom.blocked_count }})</span>
+              {% else %}
+                <span class="badge sm approved">Được mở</span>
+              {% endif %}
+            </div>
+          {% else %}
+            <div style="padding:12px 14px;" class="body-sm muted">Chưa có trang web nào được ghi nhận trong kỳ này.</div>
+          {% endfor %}
+        </div>
+      </div>
+    </article>
   </div>
-{% endif %}
+
+  <!-- Right Column: Trạng thái yêu cầu em đã gửi -->
+  <div class="col-6">
+    <article class="card" style="height:100%;">
+      <header style="display:flex; align-items:center; gap:12px;">
+        <div style="width:40px; height:40px; border-radius:var(--radius-md); background:var(--secondary-container); color:var(--on-secondary-container); display:flex; align-items:center; justify-content:center; flex-shrink:0;">
+          {{ icon("mark_chat_read", 22) }}
+        </div>
+        <div>
+          <h2 class="headline-md">Trạng thái yêu cầu em đã gửi</h2>
+          <p class="body-sm muted" style="margin:2px 0 0;">
+            Lời nhắn và quyết định của bố mẹ cho các yêu cầu gần đây (NT3)
+          </p>
+        </div>
+      </header>
+
+      <div id="child-requests-list">
+        {% include "child/partials/requests_list.html" %}
+      </div>
+    </article>
+  </div>
+</section>

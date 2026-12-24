@@ -1,58 +1,128 @@
+{% from "_icons.html" import icon %}
 {% extends "base.html" %}
-{% block title %}Báo cáo &amp; Audit — OpenGuard Kids{% endblock %}
+{% block title %}Báo cáo, Lịch sử luật &amp; Quyền riêng tư — OpenGuard Kids{% endblock %}
 {% block content %}
-  <section class="card">
-    <div class="card-title">
-      <span>Báo cáo hoạt động của {{ selected_child.name }}</span>
-      <div class="btn-row">
-        <button class="btn btn-sm {% if range_type == 'day' %}btn-primary{% else %}btn-ghost{% endif %}"
-                hx-get="/dashboard/children/{{ selected_child.id }}/report-partial?range=day&date={{ target_date }}"
-                hx-target="#report-container"
-                hx-swap="innerHTML">Hôm nay</button>
-        <button class="btn btn-sm {% if range_type == 'week' %}btn-primary{% else %}btn-ghost{% endif %}"
-                hx-get="/dashboard/children/{{ selected_child.id }}/report-partial?range=week&date={{ target_date }}"
-                hx-target="#report-container"
-                hx-swap="innerHTML">7 ngày qua</button>
-      </div>
+  <div class="page-header">
+    <div class="page-header-text">
+      <h1 class="headline-lg">Báo cáo, Lịch sử luật &amp; Quyền riêng tư</h1>
+      <p class="body-md muted" style="margin:0;">
+        Thống kê sử dụng minh bạch, nhật ký thay đổi chính sách và quyền kiểm soát dữ liệu của gia đình.
+      </p>
     </div>
 
-    <div id="report-container">
-      {% include "partials/report_body.html" %}
+    <div role="group" aria-label="Bộ lọc thời gian" class="segmented-tabs">
+      <button type="button"
+              id="rep-tab-day"
+              aria-pressed="{{ 'true' if range_type == 'day' else 'false' }}"
+              class="seg-tab {% if range_type == 'day' %}active{% endif %}"
+              onclick="setRepRange('day')"
+              hx-get="/dashboard/children/{{ selected_child.id }}/report-partial?range=day&date={{ target_date }}"
+              hx-target="#report-container"
+              hx-swap="innerHTML">Ngày</button>
+      <button type="button"
+              id="rep-tab-week"
+              aria-pressed="{{ 'true' if range_type == 'week' else 'false' }}"
+              class="seg-tab {% if range_type == 'week' %}active{% endif %}"
+              onclick="setRepRange('week')"
+              hx-get="/dashboard/children/{{ selected_child.id }}/report-partial?range=week&date={{ target_date }}"
+              hx-target="#report-container"
+              hx-swap="innerHTML">Tuần</button>
     </div>
-  </section>
+  </div>
 
-  <section class="card">
-    <h2 class="card-title">Lịch sử thay đổi luật &amp; hành động (Audit Log — NT5)</h2>
-    <p class="muted" style="margin-top:0;">
-      Ghi nhận đầy đủ người thực hiện, vai trò, thời điểm, địa chỉ IP và giá trị thay đổi. Trẻ cũng xem được lịch sử này để đảm bảo minh bạch.
-    </p>
+  <div id="report-container">
+    {% include "partials/report_body.html" %}
+  </div>
+
+  <!-- Audit Log Table (Stitch Screen 5) -->
+  <article class="card no-pad">
+    <header class="card-header-bar">
+      <h2 class="title-lg">Nhật ký sửa luật (Audit log)</h2>
+      <span class="body-sm muted">Minh bạch hai chiều với trẻ (NT5)</span>
+    </header>
     <div class="table-wrap">
-      <table>
+      <table class="ogk-table">
         <thead>
           <tr>
-            <th>Thời điểm (UTC)</th>
-            <th>Người thực hiện</th>
-            <th>Hành động</th>
-            <th>IP</th>
-            <th>Chi tiết</th>
+            <th scope="col">Người sửa</th>
+            <th scope="col">Thời điểm (UTC)</th>
+            <th scope="col">Địa chỉ IP</th>
+            <th scope="col">Hành động &amp; Thay đổi (Cũ → Mới)</th>
           </tr>
         </thead>
         <tbody>
           {% for log in audit_logs %}
             <tr>
-              <td><code>{{ log.timestamp }}</code></td>
-              <td><strong>{{ log.actor_username }}</strong> <span class="muted">({{ log.actor_role }})</span></td>
-              <td><code>{{ log.action }}</code></td>
-              <td><code>{{ log.ip_address or '-' }}</code></td>
-              <td style="max-width:300px; word-break:break-word; font-size:12.5px;">
-                {{ log.summary }}
+              <td class="title-md">
+                {{ log.actor_username }}
+                <span class="body-sm muted">({{ log.actor_role }})</span>
+              </td>
+              <td class="muted tabular-nums">{{ log.timestamp }}</td>
+              <td class="muted tabular-nums">{{ log.ip_address or '-' }}</td>
+              <td style="max-width:380px; word-break:break-word;">
+                <code>{{ log.action }}</code> — {{ log.summary }}
               </td>
             </tr>
           {% else %}
-            <tr><td colspan="5" class="muted">Chưa có nhật ký thay đổi nào.</td></tr>
+            <tr><td colspan="4" class="muted">Chưa có nhật ký thay đổi nào.</td></tr>
           {% endfor %}
         </tbody>
       </table>
     </div>
-  </section>
+  </article>
+
+  <!-- Privacy & Data Deletion Block (Stitch Screen 5) -->
+  <article id="privacy" class="card" style="gap:16px;">
+    <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:20px; flex-wrap:wrap;">
+      <div style="display:flex; flex-direction:column; gap:8px; max-width:660px;">
+        <div style="display:flex; align-items:center; gap:8px;">
+          <span style="color:var(--primary);">{{ icon("privacy_tip", 20) }}</span>
+          <h2 class="title-lg">Quyền riêng tư &amp; Lưu trữ dữ liệu</h2>
+        </div>
+        <p class="body-md muted" style="margin:0;">
+          Dữ liệu nhật ký truy cập và thống kê sử dụng được tự động xóa vĩnh viễn sau
+          <strong class="tabular-nums" style="color:var(--text);">90 ngày</strong>.
+          Bạn có thể xóa toàn bộ dữ liệu của <strong>{{ selected_child.name }}</strong> bất kỳ lúc nào — các máy Windows đang ngoại tuyến sẽ tự xóa cache cục bộ ngay khi kết nối lại.
+        </p>
+      </div>
+
+      <form hx-post="/dashboard/children/{{ selected_child.id }}/wipe-data"
+            hx-target="#deletion-status-container"
+            hx-swap="innerHTML"
+            hx-confirm="Bạn chắc chắn muốn XÓA TOÀN BỘ lịch sử hoạt động và yêu cầu của {{ selected_child.name }} trên máy chủ và yêu cầu xóa cache trên tất cả thiết bị?"
+            style="flex-shrink:0;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        <button type="submit" class="btn btn-danger">
+          {{ icon("delete_forever", 18) }}
+          <span>Xóa toàn bộ dữ liệu của trẻ</span>
+        </button>
+      </form>
+    </div>
+
+    <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; padding-top:8px; border-top:1px solid var(--outline-variant);">
+      <span class="label-md muted">Trạng thái xóa dữ liệu &amp; xác nhận cache trên thiết bị</span>
+      <button type="button"
+              class="btn btn-ghost btn-sm"
+              hx-get="/dashboard/children/{{ selected_child.id }}/deletion-status-partial"
+              hx-target="#deletion-status-container"
+              hx-swap="innerHTML">Làm mới</button>
+    </div>
+
+    <div id="deletion-status-container">
+      {% include "partials/deletion_status.html" %}
+    </div>
+  </article>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  function setRepRange(r) {
+    var dBtn = document.getElementById("rep-tab-day");
+    var wBtn = document.getElementById("rep-tab-week");
+    dBtn.className = r === "day" ? "seg-tab active" : "seg-tab";
+    wBtn.className = r === "week" ? "seg-tab active" : "seg-tab";
+    dBtn.setAttribute("aria-pressed", r === "day" ? "true" : "false");
+    wBtn.setAttribute("aria-pressed", r === "week" ? "true" : "false");
+  }
+</script>
 {% endblock %}

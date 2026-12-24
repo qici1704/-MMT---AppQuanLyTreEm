@@ -1,56 +1,93 @@
+{% from "_icons.html" import icon %}
 {% if feedback %}
-  <div class="alert {{ feedback.level }}">{{ feedback.message }}</div>
+  <div class="alert {{ feedback.level }}" style="margin-bottom:14px;">{{ feedback.message }}</div>
 {% endif %}
 
+<div style="display:flex; flex-direction:column; gap:16px;">
 {% for req in requests_list %}
-  <div class="req-item">
-    <div class="item-head">
-      <div>
+  <article class="card">
+    <header style="display:flex; align-items:flex-start; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+      <div style="display:flex; align-items:center; gap:12px;">
         {% if req.type == 'extra_time' %}
-          <strong>Xin thêm {{ req.subject }} phút</strong>
+          <div style="width:40px; height:40px; border-radius:var(--radius-md); background:var(--secondary-container); color:var(--on-secondary-container); display:flex; align-items:center; justify-content:center; flex-shrink:0;">
+            {{ icon("more_time", 22) }}
+          </div>
         {% else %}
-          <strong>Báo chặn nhầm: <code>{{ req.subject }}</code></strong>
+          <div style="width:40px; height:40px; border-radius:var(--radius-md); background:var(--warning-container); color:var(--on-warning-container); display:flex; align-items:center; justify-content:center; flex-shrink:0;">
+            {{ icon("language", 22) }}
+          </div>
         {% endif %}
+
+        <div style="display:flex; flex-direction:column; gap:4px;">
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            {% if req.type == 'extra_time' %}
+              <span class="badge sm info">Xin thêm giờ</span>
+              <h2 class="title-lg">{{ selected_child.name }} • +{{ req.subject }} phút</h2>
+            {% else %}
+              <span class="badge sm warn">Em nghĩ trang này bị chặn nhầm</span>
+              <h2 class="title-lg">{{ selected_child.name }} • <code>{{ req.subject }}</code></h2>
+            {% endif %}
+          </div>
+          <span class="body-sm muted tabular-nums">
+            Gửi lúc {{ req.created_at }}
+            {% if req.resolved_at %} • Phản hồi lúc {{ req.resolved_at }} bởi {{ req.resolved_by }}{% endif %}
+          </span>
+        </div>
       </div>
+
       <span class="badge {{ req.status }}">
         {% if req.status == 'pending' %}Đang chờ duyệt{% elif req.status == 'approved' %}Đã đồng ý{% else %}Đã từ chối{% endif %}
       </span>
-    </div>
+    </header>
 
-    <p style="margin:4px 0 8px;">{{ req.message or '(Không có lời nhắn)' }}</p>
-    <div class="muted" style="font-size:12.5px; margin-bottom:8px;">
-      Gửi lúc: <code>{{ req.created_at }}</code>
-      {% if req.resolved_at %} · Phản hồi lúc <code>{{ req.resolved_at }}</code> bởi <strong>{{ req.resolved_by }}</strong>{% endif %}
+    <div class="surface-box" style="padding:12px 14px;">
+      <p class="body-md" style="margin:0;">
+        “{{ req.message or 'Không có lời nhắn kèm theo.' }}”
+      </p>
     </div>
 
     {% if req.status == 'pending' %}
       <form hx-post="/dashboard/requests/{{ req.request_id }}/decision?child_id={{ selected_child.id }}"
             hx-target="#requests-container"
-            hx-swap="innerHTML">
+            hx-swap="innerHTML"
+            style="display:flex; flex-wrap:wrap; align-items:center; gap:10px;">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-        <div class="field">
-          <input type="text" name="parent_reply" placeholder="Lời nhắn gửi cho trẻ (vd: Mẹ đồng ý thêm 15 phút để làm bài)" />
-        </div>
+        <input type="text"
+               name="parent_reply"
+               placeholder="Nhập phản hồi ngắn cho trẻ (vd: Đồng ý, làm xong nghỉ nhé)..."
+               style="flex:1; min-width:220px;" />
+
         {% if req.type == 'extra_time' %}
-          <div class="field">
-            <label class="field-label">Số phút cộng thêm (nếu đồng ý)</label>
-            <input type="number" name="grant_minutes" min="1" max="240" value="{{ req.subject if req.subject.isdigit() else 15 }}" />
-          </div>
+          <label style="display:inline-flex; align-items:center; gap:6px;">
+            <span class="label-md muted">Phút:</span>
+            <input type="number"
+                   name="grant_minutes"
+                   min="1"
+                   max="240"
+                   value="{{ req.subject if req.subject.isdigit() else 15 }}"
+                   style="width:78px;" class="tabular-nums" />
+          </label>
         {% endif %}
-        <div class="btn-row">
-          <button type="submit" name="decision" value="approved" class="btn btn-success btn-sm"
-                  onclick="this.form.querySelector('input[name=decision_val]').value='approved'">Đồng ý</button>
-          <button type="submit" name="decision" value="rejected" class="btn btn-danger btn-sm"
-                  onclick="this.form.querySelector('input[name=decision_val]').value='rejected'">Từ chối</button>
-          <input type="hidden" name="decision_val" value="approved" />
-        </div>
+
+        <button type="submit" name="decision" value="approved" class="btn btn-primary btn-sm">
+          {{ icon("check", 16) }}
+          <span>Chấp nhận</span>
+        </button>
+        <button type="submit" name="decision" value="rejected" class="btn btn-danger-outline btn-sm">
+          {{ icon("close", 16) }}
+          <span>Từ chối</span>
+        </button>
       </form>
     {% elif req.parent_reply %}
-      <div class="alert" style="margin:6px 0 0; font-size:13.5px;">
-        <strong>Phản hồi của phụ huynh:</strong> {{ req.parent_reply }}
+      <div class="alert success" style="margin:0;">
+        {{ icon("chat_bubble", 16) }}
+        <span><strong>Phản hồi của phụ huynh:</strong> {{ req.parent_reply }}</span>
       </div>
     {% endif %}
-  </div>
+  </article>
 {% else %}
-  <p class="muted">Chưa có yêu cầu nào từ trẻ.</p>
+  <article class="card">
+    <p class="body-md muted" style="margin:0;">Chưa có yêu cầu nào từ {{ selected_child.name }}.</p>
+  </article>
 {% endfor %}
+</div>

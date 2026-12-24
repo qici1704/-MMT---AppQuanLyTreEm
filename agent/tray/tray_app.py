@@ -11,7 +11,7 @@ import time
 import tkinter as tk
 import webbrowser
 from typing import Any, Callable
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlunparse
 
 import pystray
 from PIL import Image, ImageDraw
@@ -24,6 +24,32 @@ from agent.service.time_tracker import get_idle_seconds
 logger = logging.getLogger(__name__)
 
 TRAY_ALIVE_INTERVAL_SEC = 10.0
+
+# Stitch Design System — Olive Sage & Sky / Friendly Cushion tokens
+STITCH_COLORS = {
+    "bg": "#F9FAEF",
+    "surface_low": "#F4F4E9",
+    "surface_high": "#E2E3D9",
+    "card": "#FFFFFF",
+    "primary": "#2A4900",
+    "primary_hover": "#3F6212",
+    "secondary": "#006398",
+    "secondary_container": "#CCE5FF",
+    "on_secondary_container": "#003351",
+    "success": "#15803D",
+    "success_container": "#DCFCE7",
+    "on_success_container": "#14532D",
+    "warning": "#B45309",
+    "warning_container": "#FEF3C7",
+    "on_warning_container": "#78350F",
+    "error": "#BA1A1A",
+    "error_container": "#FFDAD6",
+    "on_error_container": "#93000A",
+    "text": "#1A1C16",
+    "muted": "#43493B",
+    "border": "#C4C9B7",
+}
+UI_FONT = "Segoe UI"
 
 TRANSPARENCY_TITLE = "Ứng dụng này ghi nhận gì về em?"
 TRANSPARENCY_TEXT = (
@@ -59,10 +85,10 @@ def create_tray_icon_image(size: int = 64) -> Image.Image:
         (pad, size * 5 // 8),
         (pad, size // 4),
     ]
-    draw.polygon(shield, fill=(37, 99, 235, 255), outline=(255, 255, 255, 255))
+    draw.polygon(shield, fill=(42, 73, 0, 255), outline=(255, 255, 255, 255))
     cx, cy = size // 2, size // 2
     r = size // 6
-    draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(255, 255, 255, 255))
+    draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(178, 221, 127, 255))
     return img
 
 
@@ -511,7 +537,14 @@ class TrayApp:
                 pass
 
     def _acquire_window(
-        self, key: str, title: str, *, topmost: bool = False
+        self,
+        key: str,
+        title: str,
+        *,
+        topmost: bool = False,
+        bg: str | None = None,
+        border_color: str | None = None,
+        width: int | None = None,
     ) -> tuple[tk.Toplevel, tk.Frame]:
         assert self._root is not None
         existing = self._windows.get(key)
@@ -524,6 +557,7 @@ class TrayApp:
         win = tk.Toplevel(self._root)
         win.title(title)
         win.resizable(False, False)
+        win.configure(bg=bg or STITCH_COLORS["surface_low"])
         if topmost:
             win.attributes("-topmost", True)
         self._windows[key] = win
@@ -534,10 +568,81 @@ class TrayApp:
             win.destroy()
 
         win.protocol("WM_DELETE_WINDOW", _on_close)
-        frame = tk.Frame(win, padx=18, pady=14)
+
+        outer = tk.Frame(win, bg=bg or STITCH_COLORS["surface_low"], padx=14, pady=14)
+        outer.pack(fill="both", expand=True)
+
+        card_kwargs: dict[str, Any] = {
+            "bg": STITCH_COLORS["card"],
+            "padx": 18,
+            "pady": 16,
+            "highlightthickness": 1,
+            "highlightbackground": border_color or STITCH_COLORS["border"],
+            "highlightcolor": border_color or STITCH_COLORS["border"],
+        }
+        if width is not None:
+            card_kwargs["width"] = width
+        frame = tk.Frame(outer, **card_kwargs)
         frame.pack(fill="both", expand=True)
         win.lift()
         return win, frame
+
+    def _stitch_btn(
+        self,
+        parent: tk.Misc,
+        text: str,
+        command: Callable[[], Any],
+        *,
+        variant: str = "ghost",
+        anchor: str = "center",
+    ) -> tk.Button:
+        if variant == "primary":
+            bg, fg, active_bg = (
+                STITCH_COLORS["primary"],
+                "#FFFFFF",
+                STITCH_COLORS["primary_hover"],
+            )
+            bd, hl = 0, STITCH_COLORS["primary"]
+        elif variant == "secondary":
+            bg, fg, active_bg = (
+                STITCH_COLORS["secondary"],
+                "#FFFFFF",
+                "#004B73",
+            )
+            bd, hl = 0, STITCH_COLORS["secondary"]
+        elif variant == "danger":
+            bg, fg, active_bg = (
+                STITCH_COLORS["error"],
+                "#FFFFFF",
+                "#93000A",
+            )
+            bd, hl = 0, STITCH_COLORS["error"]
+        else:
+            bg, fg, active_bg = (
+                STITCH_COLORS["surface_low"],
+                STITCH_COLORS["text"],
+                STITCH_COLORS["surface_high"],
+            )
+            bd, hl = 1, STITCH_COLORS["border"]
+
+        return tk.Button(
+            parent,
+            text=text,
+            command=command,
+            font=(UI_FONT, 10, "bold" if variant != "ghost" else "normal"),
+            bg=bg,
+            fg=fg,
+            activebackground=active_bg,
+            activeforeground=fg,
+            relief="flat",
+            bd=bd,
+            highlightthickness=1,
+            highlightbackground=hl,
+            padx=14,
+            pady=7,
+            cursor="hand2",
+            anchor=anchor,
+        )
 
     def _open_tk_dialog(self, kind: str, payload: dict[str, Any]) -> None:
         if self._root is None:
@@ -562,144 +667,482 @@ class TrayApp:
                 str(payload.get("message") or ""),
             )
 
+    def _derive_privacy_url(self) -> str:
+        status = self.get_status()
+        if not status or not status.get("ok"):
+            return ""
+        report_url = str(status.get("child_report_url") or "").strip()
+        if not report_url:
+            return ""
+        parsed = urlparse(report_url)
+        if not parsed.scheme or not parsed.netloc:
+            return ""
+        if parsed.path.endswith("/child/report"):
+            new_path = parsed.path[: -len("/report")] + "/privacy"
+        else:
+            new_path = "/child/privacy"
+        return urlunparse((parsed.scheme, parsed.netloc, new_path, "", "", ""))
+
     def _show_status_window(self, status: dict[str, Any] | None) -> None:
+        """Stitch Screen 11 — Windows Tray Agent Popover (360px)."""
         summary = format_status_summary(status)
         win, frame = self._acquire_window(
-            "status", "OpenGuard Kids — Trạng thái & thời gian còn lại"
+            "status", "OpenGuard Kids — Trạng thái", width=332
         )
+
+        # Header
+        header = tk.Frame(frame, bg=STITCH_COLORS["card"])
+        header.pack(fill="x", pady=(0, 10))
+        brand_left = tk.Frame(header, bg=STITCH_COLORS["card"])
+        brand_left.pack(side="left")
+        badge_box = tk.Label(
+            brand_left,
+            text="🛡",
+            font=(UI_FONT, 13, "bold"),
+            bg=STITCH_COLORS["primary"],
+            fg="#FFFFFF",
+            width=3,
+            pady=3,
+        )
+        badge_box.pack(side="left", padx=(0, 8))
+        title_col = tk.Frame(brand_left, bg=STITCH_COLORS["card"])
+        title_col.pack(side="left")
         tk.Label(
+            title_col,
+            text="OpenGuard Kids",
+            font=(UI_FONT, 11, "bold"),
+            bg=STITCH_COLORS["card"],
+            fg=STITCH_COLORS["text"],
+        ).pack(anchor="w")
+        tk.Label(
+            title_col,
+            text="Đang chạy minh bạch",
+            font=(UI_FONT, 8, "bold"),
+            bg=STITCH_COLORS["card"],
+            fg=STITCH_COLORS["muted"],
+        ).pack(anchor="w")
+
+        if not summary["connected"]:
+            pill_bg, pill_fg, pill_txt = (
+                STITCH_COLORS["error_container"],
+                STITCH_COLORS["on_error_container"],
+                "Chưa kết nối",
+            )
+        elif summary["offline_mode"]:
+            pill_bg, pill_fg, pill_txt = (
+                STITCH_COLORS["warning_container"],
+                STITCH_COLORS["on_warning_container"],
+                "Mất đồng bộ",
+            )
+        elif summary["locked"]:
+            pill_bg, pill_fg, pill_txt = (
+                STITCH_COLORS["error_container"],
+                STITCH_COLORS["on_error_container"],
+                "Đang khóa",
+            )
+        else:
+            pill_bg, pill_fg, pill_txt = (
+                STITCH_COLORS["success_container"],
+                STITCH_COLORS["on_success_container"],
+                "● Đang hoạt động",
+            )
+        tk.Label(
+            header,
+            text=pill_txt,
+            font=(UI_FONT, 8, "bold"),
+            bg=pill_bg,
+            fg=pill_fg,
+            padx=8,
+            pady=3,
+        ).pack(side="right")
+
+        tk.Frame(frame, bg=STITCH_COLORS["border"], height=1).pack(fill="x", pady=(0, 12))
+
+        # Remaining Time Card
+        time_box = tk.Frame(
             frame,
-            text="Trạng thái & thời gian sử dụng hôm nay",
-            font=("Segoe UI", 12, "bold"),
-            fg="#1d4ed8",
-        ).pack(anchor="w", pady=(0, 8))
+            bg=STITCH_COLORS["surface_low"],
+            padx=12,
+            pady=10,
+            highlightthickness=1,
+            highlightbackground=STITCH_COLORS["border"],
+        )
+        time_box.pack(fill="x", pady=(0, 12))
+        top_line = tk.Frame(time_box, bg=STITCH_COLORS["surface_low"])
+        top_line.pack(fill="x", pady=(0, 6))
+        tk.Label(
+            top_line,
+            text="Thời gian còn lại hôm nay",
+            font=(UI_FONT, 9, "bold"),
+            bg=STITCH_COLORS["surface_low"],
+            fg=STITCH_COLORS["muted"],
+        ).pack(side="left")
+        tk.Label(
+            top_line,
+            text=summary["remaining_text"],
+            font=(UI_FONT, 13, "bold"),
+            bg=STITCH_COLORS["surface_low"],
+            fg=STITCH_COLORS["primary"],
+        ).pack(side="right")
+
+        # Progress bar canvas
+        rem_sec = status.get("remaining_sec") if isinstance(status, dict) else None
+        pct = 0.0
+        if isinstance(rem_sec, (int, float)) and rem_sec > 0:
+            pct = min(1.0, max(0.08, float(rem_sec) / 5400.0))
+        bar_canvas = tk.Canvas(
+            time_box,
+            height=8,
+            bg=STITCH_COLORS["surface_high"],
+            highlightthickness=0,
+        )
+        bar_canvas.pack(fill="x", pady=(0, 6))
+        bar_canvas.update_idletasks()
+        bar_w = max(260, bar_canvas.winfo_width() or 280)
+        if pct > 0:
+            fill_col = (
+                STITCH_COLORS["error"]
+                if summary["in_grace_period"] or summary["locked"]
+                else STITCH_COLORS["primary"]
+            )
+            bar_canvas.create_rectangle(0, 0, int(bar_w * pct), 8, fill=fill_col, width=0)
 
         tk.Label(
-            frame,
-            text=f"Thời gian còn lại: {summary['remaining_text']}",
-            font=("Segoe UI", 11, "bold"),
-        ).pack(anchor="w", pady=(0, 4))
-        tk.Label(
-            frame,
+            time_box,
             text=summary["pairing_text"],
-            font=("Segoe UI", 10),
-            wraplength=420,
+            font=(UI_FONT, 9),
+            bg=STITCH_COLORS["surface_low"],
+            fg=STITCH_COLORS["muted"],
+            wraplength=296,
             justify="left",
-        ).pack(anchor="w", pady=(0, 8))
+        ).pack(anchor="w")
 
         for warn in summary["warnings"]:
             tk.Label(
                 frame,
                 text=f"⚠ {warn}",
-                font=("Segoe UI", 10, "bold"),
-                fg="#b91c1c",
-                bg="#fee2e2",
-                padx=8,
-                pady=6,
-                wraplength=410,
+                font=(UI_FONT, 9, "bold"),
+                fg=STITCH_COLORS["on_error_container"],
+                bg=STITCH_COLORS["error_container"],
+                padx=10,
+                pady=7,
+                wraplength=296,
                 justify="left",
-            ).pack(fill="x", pady=(0, 6))
+            ).pack(fill="x", pady=(0, 8))
 
-        btn_row = tk.Frame(frame)
-        btn_row.pack(fill="x", pady=(8, 0))
-        tk.Button(
-            btn_row,
-            text="Làm mới",
-            command=lambda: threading.Thread(
+        # 4 Quick Action Buttons (Stitch Screen 11)
+        actions = tk.Frame(frame, bg=STITCH_COLORS["card"])
+        actions.pack(fill="x", pady=(0, 10))
+        self._stitch_btn(
+            actions,
+            "⏱  Xin thêm giờ                                        ›",
+            lambda: self._show_extra_time_window(15),
+            variant="primary",
+            anchor="w",
+        ).pack(fill="x", pady=(0, 6))
+        self._stitch_btn(
+            actions,
+            "⚑  Em nghĩ trang này bị chặn nhầm        ›",
+            lambda: self._show_unblock_domain_window(""),
+            anchor="w",
+        ).pack(fill="x", pady=(0, 6))
+        self._stitch_btn(
+            actions,
+            "📊  Xem hôm nay em đã dùng gì              ↗",
+            lambda: self._on_open_report(self._icon, None),  # type: ignore[arg-type]
+            anchor="w",
+        ).pack(fill="x", pady=(0, 6))
+        self._stitch_btn(
+            actions,
+            "👁  Ứng dụng ghi nhận gì về em?            ↗",
+            self._show_transparency_window,
+            anchor="w",
+        ).pack(fill="x")
+
+        # Footer controls
+        footer = tk.Frame(frame, bg=STITCH_COLORS["card"])
+        footer.pack(fill="x", pady=(4, 0))
+        self._stitch_btn(
+            footer,
+            "Làm mới",
+            lambda: threading.Thread(
                 target=lambda: self._dispatch_dialog(
                     "status", {"status": self.get_status()}
                 ),
                 daemon=True,
             ).start(),
-        ).pack(side="left", padx=(0, 6))
-        tk.Button(
-            btn_row,
-            text="Hôm nay em đã dùng gì",
-            command=lambda: self._on_open_report(self._icon, None),  # type: ignore[arg-type]
-        ).pack(side="left", padx=(0, 6))
-        tk.Button(
-            btn_row,
-            text="Xin thêm giờ",
-            command=lambda: self._show_extra_time_window(15),
-        ).pack(side="left", padx=(0, 6))
-        tk.Button(btn_row, text="Đóng", command=win.destroy).pack(side="right")
+        ).pack(side="left")
+        self._stitch_btn(footer, "Đóng", win.destroy).pack(side="right")
 
     def _show_block_window(self, payload: dict[str, Any]) -> None:
+        """Stitch Screen 9 — Giải thích khi bị chặn (Web & Ứng dụng)."""
         kind = str(payload.get("kind") or "app")
         subject = str(payload.get("subject") or "")
         reason = str(payload.get("reason") or "")
         rule_owner = str(payload.get("rule_owner") or "Phụ huynh")
         key = f"block:{kind}:{subject}"
         win, frame = self._acquire_window(
-            key, "OpenGuard Kids — Giải thích lý do chặn", topmost=True
+            key, "OpenGuard Kids — Thông báo chặn", topmost=True
         )
 
+        is_domain = kind == "domain"
+        badge_bg = (
+            STITCH_COLORS["error_container"]
+            if is_domain
+            else STITCH_COLORS["warning_container"]
+        )
+        badge_fg = (
+            STITCH_COLORS["on_error_container"]
+            if is_domain
+            else STITCH_COLORS["on_warning_container"]
+        )
         heading = (
-            "Trang web này đang bị chặn"
-            if kind == "domain"
-            else "Ứng dụng này đã bị tạm dừng"
+            "Trang web này tạm thời bị chặn"
+            if is_domain
+            else "Ứng dụng này tạm thời bị chặn"
         )
-        tk.Label(
-            frame, text=heading, font=("Segoe UI", 12, "bold"), fg="#b91c1c"
-        ).pack(anchor="w", pady=(0, 8))
-        tk.Label(
-            frame,
-            text=f"Đối tượng: {subject}",
-            font=("Segoe UI", 10, "bold"),
-            wraplength=420,
-            justify="left",
-        ).pack(anchor="w", pady=(0, 4))
-        tk.Label(
-            frame,
-            text=f"Lý do: {reason}",
-            font=("Segoe UI", 10),
-            wraplength=420,
-            justify="left",
-        ).pack(anchor="w", pady=(0, 4))
-        tk.Label(
-            frame,
-            text=f"Người đặt luật: {rule_owner}",
-            font=("Segoe UI", 10),
-            wraplength=420,
-            justify="left",
-        ).pack(anchor="w", pady=(0, 10))
+        target_label = "Trang web:" if is_domain else "Ứng dụng:"
 
-        btn_row = tk.Frame(frame)
+        header = tk.Frame(frame, bg=STITCH_COLORS["card"])
+        header.pack(fill="x", pady=(0, 14))
+        tk.Label(
+            header,
+            text="🌐" if is_domain else "⛔",
+            font=(UI_FONT, 16, "bold"),
+            bg=badge_bg,
+            fg=badge_fg,
+            width=3,
+            pady=6,
+        ).pack(side="left", padx=(0, 12))
+        title_col = tk.Frame(header, bg=STITCH_COLORS["card"])
+        title_col.pack(side="left", fill="x")
+        tk.Label(
+            title_col,
+            text="Thông báo minh bạch từ OpenGuard Kids",
+            font=(UI_FONT, 8, "bold"),
+            bg=STITCH_COLORS["card"],
+            fg=STITCH_COLORS["muted"],
+        ).pack(anchor="w")
+        tk.Label(
+            title_col,
+            text=heading,
+            font=(UI_FONT, 13, "bold"),
+            bg=STITCH_COLORS["card"],
+            fg=STITCH_COLORS["text"],
+        ).pack(anchor="w")
+
+        info_box = tk.Frame(
+            frame,
+            bg=STITCH_COLORS["surface_low"],
+            padx=14,
+            pady=12,
+            highlightthickness=1,
+            highlightbackground=STITCH_COLORS["border"],
+        )
+        info_box.pack(fill="x", pady=(0, 14))
+
+        for lbl, val, bold in (
+            (target_label, subject, True),
+            ("Lý do:", reason, False),
+            ("Người đặt luật:", rule_owner, False),
+        ):
+            row = tk.Frame(info_box, bg=STITCH_COLORS["surface_low"])
+            row.pack(fill="x", pady=3)
+            tk.Label(
+                row,
+                text=lbl,
+                font=(UI_FONT, 9, "bold"),
+                bg=STITCH_COLORS["surface_low"],
+                fg=STITCH_COLORS["muted"],
+                width=15,
+                anchor="w",
+            ).pack(side="left")
+            tk.Label(
+                row,
+                text=val,
+                font=(UI_FONT, 10, "bold" if bold else "normal"),
+                bg=STITCH_COLORS["surface_low"],
+                fg=STITCH_COLORS["text"],
+                wraplength=260,
+                justify="right",
+                anchor="e",
+            ).pack(side="right", fill="x", expand=True)
+
+        tk.Frame(frame, bg=STITCH_COLORS["border"], height=1).pack(fill="x", pady=(0, 12))
+        btn_row = tk.Frame(frame, bg=STITCH_COLORS["card"])
         btn_row.pack(fill="x")
-        if kind == "domain":
-            tk.Button(
+        if is_domain:
+            self._stitch_btn(
                 btn_row,
-                text="Em nghĩ trang này bị chặn nhầm",
-                command=lambda: self._show_unblock_domain_window(subject),
-            ).pack(side="left", padx=(0, 8))
-        tk.Button(btn_row, text="Đã hiểu", command=win.destroy).pack(side="right")
+                "Em nghĩ trang này bị chặn nhầm",
+                lambda: self._show_unblock_domain_window(subject),
+            ).pack(side="left", padx=(0, 10))
+        self._stitch_btn(
+            btn_row, "Đã hiểu", win.destroy, variant="primary"
+        ).pack(side="right")
 
     def _show_quota_warning_window(self, payload: dict[str, Any]) -> None:
+        """Stitch Screen 10 — Cảnh báo hết giờ (10/5/1p) & Ân hạn 60 giây."""
+        raw_mins = payload.get("minutes_left", 5)
+        grace_sec = int(payload.get("grace_sec", 60) or 60)
+        is_grace = raw_mins == 0 or str(raw_mins) == "0"
         win, frame = self._acquire_window(
-            "quota_warning", "OpenGuard Kids — Thông báo thời gian", topmost=True
+            "quota_warning",
+            "OpenGuard Kids — Thông báo thời gian",
+            topmost=True,
+            border_color=STITCH_COLORS["error"] if is_grace else STITCH_COLORS["border"],
         )
+
+        if not is_grace:
+            header = tk.Frame(frame, bg=STITCH_COLORS["card"])
+            header.pack(fill="x", pady=(0, 12))
+            tk.Label(
+                header,
+                text="🔔",
+                font=(UI_FONT, 16),
+                bg=STITCH_COLORS["warning_container"],
+                fg=STITCH_COLORS["on_warning_container"],
+                width=3,
+                pady=6,
+            ).pack(side="left", padx=(0, 12))
+            tcol = tk.Frame(header, bg=STITCH_COLORS["card"])
+            tcol.pack(side="left")
+            tk.Label(
+                tcol,
+                text="Nhắc nhở trước khi hết giờ",
+                font=(UI_FONT, 8, "bold"),
+                bg=STITCH_COLORS["card"],
+                fg=STITCH_COLORS["muted"],
+            ).pack(anchor="w")
+            tk.Label(
+                tcol,
+                text=f"Còn {raw_mins} phút sử dụng máy tính",
+                font=(UI_FONT, 13, "bold"),
+                bg=STITCH_COLORS["card"],
+                fg=STITCH_COLORS["text"],
+            ).pack(anchor="w")
+
+            pills = tk.Frame(frame, bg=STITCH_COLORS["card"])
+            pills.pack(fill="x", pady=(0, 12))
+            for m_val in (10, 5, 1):
+                active = str(raw_mins) == str(m_val)
+                tk.Label(
+                    pills,
+                    text=f"Mốc {m_val} phút" + (" (Hiện tại)" if active else ""),
+                    font=(UI_FONT, 8, "bold"),
+                    bg=STITCH_COLORS["warning_container"] if active else STITCH_COLORS["surface_low"],
+                    fg=STITCH_COLORS["on_warning_container"] if active else STITCH_COLORS["muted"],
+                    padx=10,
+                    pady=4,
+                ).pack(side="left", padx=(0, 6))
+
+            tk.Label(
+                frame,
+                text=str(
+                    payload.get("message")
+                    or "Em hãy lưu lại bài tập đang làm trên Word, Scratch hoặc trình duyệt để không bị mất dữ liệu nhé."
+                ),
+                font=(UI_FONT, 10),
+                bg=STITCH_COLORS["card"],
+                fg=STITCH_COLORS["text"],
+                wraplength=420,
+                justify="left",
+            ).pack(anchor="w", pady=(0, 14))
+
+            tk.Frame(frame, bg=STITCH_COLORS["border"], height=1).pack(fill="x", pady=(0, 12))
+            btn_row = tk.Frame(frame, bg=STITCH_COLORS["card"])
+            btn_row.pack(fill="x")
+            self._stitch_btn(
+                btn_row, "Xin thêm giờ", lambda: self._show_extra_time_window(15)
+            ).pack(side="left")
+            self._stitch_btn(
+                btn_row, "Em đang lưu bài", win.destroy, variant="primary"
+            ).pack(side="right")
+            return
+
+        # Grace period 60s countdown variant (Stitch Screen 10 Right)
+        header = tk.Frame(frame, bg=STITCH_COLORS["card"])
+        header.pack(fill="x", pady=(0, 12))
+        tk.Label(
+            header,
+            text="⏱",
+            font=(UI_FONT, 16, "bold"),
+            bg=STITCH_COLORS["error_container"],
+            fg=STITCH_COLORS["on_error_container"],
+            width=3,
+            pady=6,
+        ).pack(side="left", padx=(0, 12))
+        tcol = tk.Frame(header, bg=STITCH_COLORS["card"])
+        tcol.pack(side="left")
+        tk.Label(
+            tcol,
+            text="Thời gian ân hạn",
+            font=(UI_FONT, 8, "bold"),
+            bg=STITCH_COLORS["card"],
+            fg=STITCH_COLORS["error"],
+        ).pack(anchor="w")
+        tk.Label(
+            tcol,
+            text="Đã hết giờ dùng máy hôm nay",
+            font=(UI_FONT, 13, "bold"),
+            bg=STITCH_COLORS["card"],
+            fg=STITCH_COLORS["text"],
+        ).pack(anchor="w")
+
+        countdown_lbl = tk.Label(
+            header,
+            text=f"{grace_sec}s",
+            font=(UI_FONT, 22, "bold"),
+            bg=STITCH_COLORS["card"],
+            fg=STITCH_COLORS["error"],
+        )
+        countdown_lbl.pack(side="right")
+
+        def _tick_countdown(sec_left: int) -> None:
+            if not win.winfo_exists():
+                return
+            countdown_lbl.config(text=f"{max(0, sec_left)}s")
+            if sec_left > 0:
+                win.after(1000, lambda: _tick_countdown(sec_left - 1))
+
+        win.after(1000, lambda: _tick_countdown(grace_sec - 1))
+
         tk.Label(
             frame,
-            text="Thông báo thời gian sử dụng",
-            font=("Segoe UI", 12, "bold"),
-            fg="#c2410c",
-        ).pack(anchor="w", pady=(0, 8))
-        tk.Label(
-            frame,
-            text=str(payload.get("message") or ""),
-            font=("Segoe UI", 10),
+            text=f"Máy tính sẽ tự động khóa sau {grace_sec} giây nữa. Em hãy lưu bài ngay hoặc gửi yêu cầu xin thêm giờ cho bố/mẹ.",
+            font=(UI_FONT, 10),
+            bg=STITCH_COLORS["card"],
+            fg=STITCH_COLORS["text"],
             wraplength=420,
             justify="left",
         ).pack(anchor="w", pady=(0, 10))
 
-        btn_row = tk.Frame(frame)
-        btn_row.pack(fill="x")
-        tk.Button(
-            btn_row,
-            text="Xin thêm giờ",
-            command=lambda: self._show_extra_time_window(15),
-        ).pack(side="left")
-        tk.Button(btn_row, text="Đã hiểu", command=win.destroy).pack(side="right")
+        safety_box = tk.Frame(
+            frame,
+            bg=STITCH_COLORS["surface_low"],
+            padx=12,
+            pady=10,
+            highlightthickness=1,
+            highlightbackground=STITCH_COLORS["border"],
+        )
+        safety_box.pack(fill="x", pady=(0, 14))
+        tk.Label(
+            safety_box,
+            text="☎ Khóa máy không chặn các chức năng liên lạc khẩn cấp và Tổng đài 111.",
+            font=(UI_FONT, 9),
+            bg=STITCH_COLORS["surface_low"],
+            fg=STITCH_COLORS["muted"],
+            wraplength=396,
+            justify="left",
+        ).pack(anchor="w")
+
+        tk.Frame(frame, bg=STITCH_COLORS["border"], height=1).pack(fill="x", pady=(0, 12))
+        self._stitch_btn(
+            frame,
+            "Xin thêm giờ",
+            lambda: self._show_extra_time_window(15),
+            variant="primary",
+        ).pack(fill="x")
 
     def _show_request_resolved_window(self, payload: dict[str, Any]) -> None:
         win, frame = self._acquire_window(
@@ -708,66 +1151,187 @@ class TrayApp:
             topmost=True,
         )
         status = str(payload.get("status") or "")
-        color = "#15803d" if status == "approved" else "#b91c1c"
+        is_ok = status == "approved"
+        badge_bg = (
+            STITCH_COLORS["success_container"]
+            if is_ok
+            else STITCH_COLORS["error_container"]
+        )
+        badge_fg = (
+            STITCH_COLORS["on_success_container"]
+            if is_ok
+            else STITCH_COLORS["on_error_container"]
+        )
         tk.Label(
             frame,
-            text=f"Phản hồi từ phụ huynh ({payload.get('status_label', '')})",
-            font=("Segoe UI", 12, "bold"),
-            fg=color,
-        ).pack(anchor="w", pady=(0, 8))
+            text=f"Phản hồi từ phụ huynh • {payload.get('status_label', '')}",
+            font=(UI_FONT, 12, "bold"),
+            bg=badge_bg,
+            fg=badge_fg,
+            padx=12,
+            pady=8,
+        ).pack(fill="x", pady=(0, 12))
         reply = str(payload.get("parent_reply") or "Không có lời nhắn kèm theo.")
         tk.Label(
             frame,
             text=reply,
-            font=("Segoe UI", 10),
-            wraplength=420,
+            font=(UI_FONT, 10),
+            bg=STITCH_COLORS["card"],
+            fg=STITCH_COLORS["text"],
+            wraplength=400,
             justify="left",
-        ).pack(anchor="w", pady=(0, 10))
-        tk.Button(frame, text="Đóng", command=win.destroy).pack(anchor="e")
+        ).pack(anchor="w", pady=(0, 14))
+        self._stitch_btn(frame, "Đóng", win.destroy, variant="primary").pack(anchor="e")
 
     def _show_extra_time_window(self, default_minutes: int = 15) -> None:
+        """Stitch Screen 8a — Modal Xin thêm giờ."""
         key = "extra_time"
         win, frame = self._acquire_window(key, "OpenGuard Kids — Xin thêm giờ")
+
+        header = tk.Frame(frame, bg=STITCH_COLORS["card"])
+        header.pack(fill="x", pady=(0, 14))
+        tk.Label(
+            header,
+            text="⏱",
+            font=(UI_FONT, 14, "bold"),
+            bg=STITCH_COLORS["secondary_container"],
+            fg=STITCH_COLORS["on_secondary_container"],
+            width=3,
+            pady=6,
+        ).pack(side="left", padx=(0, 10))
+        tcol = tk.Frame(header, bg=STITCH_COLORS["card"])
+        tcol.pack(side="left")
+        tk.Label(
+            tcol,
+            text="Xin thêm giờ",
+            font=(UI_FONT, 13, "bold"),
+            bg=STITCH_COLORS["card"],
+            fg=STITCH_COLORS["text"],
+        ).pack(anchor="w")
+        tk.Label(
+            tcol,
+            text="Gửi lời nhắn để bố/mẹ xem xét mở thêm thời gian cho em.",
+            font=(UI_FONT, 9),
+            bg=STITCH_COLORS["card"],
+            fg=STITCH_COLORS["muted"],
+        ).pack(anchor="w")
+
         tk.Label(
             frame,
-            text="Xin phụ huynh thêm thời gian sử dụng",
-            font=("Segoe UI", 12, "bold"),
-            fg="#1d4ed8",
-        ).pack(anchor="w", pady=(0, 8))
+            text="Chọn nhanh mức thời gian đề nghị:",
+            font=(UI_FONT, 9, "bold"),
+            bg=STITCH_COLORS["card"],
+            fg=STITCH_COLORS["text"],
+        ).pack(anchor="w", pady=(0, 6))
 
-        tk.Label(frame, text="Số phút em muốn xin thêm:", font=("Segoe UI", 10)).pack(
-            anchor="w"
-        )
         mins_var = tk.StringVar(value=str(default_minutes))
-        mins_entry = tk.Entry(frame, textvariable=mins_var, width=12, font=("Segoe UI", 10))
-        mins_entry.pack(anchor="w", pady=(2, 8))
+        picks = tk.Frame(frame, bg=STITCH_COLORS["card"])
+        picks.pack(fill="x", pady=(0, 8))
+
+        pick_15_btn = tk.Button(picks, text="+15 phút", relief="flat", cursor="hand2", pady=7)
+        pick_30_btn = tk.Button(picks, text="+30 phút", relief="flat", cursor="hand2", pady=7)
+
+        def _sync_pick_styles() -> None:
+            cur = mins_var.get().strip()
+            for btn, val in ((pick_15_btn, "15"), (pick_30_btn, "30")):
+                active = cur == val
+                btn.config(
+                    bg=STITCH_COLORS["primary"] if active else STITCH_COLORS["surface_low"],
+                    fg="#FFFFFF" if active else STITCH_COLORS["text"],
+                    font=(UI_FONT, 10, "bold"),
+                    highlightthickness=1,
+                    highlightbackground=STITCH_COLORS["primary"] if active else STITCH_COLORS["border"],
+                )
+
+        def _choose_mins(val: int) -> None:
+            mins_var.set(str(val))
+            _sync_pick_styles()
+
+        pick_15_btn.config(command=lambda: _choose_mins(15))
+        pick_30_btn.config(command=lambda: _choose_mins(30))
+        pick_15_btn.pack(side="left", fill="x", expand=True, padx=(0, 6))
+        pick_30_btn.pack(side="left", fill="x", expand=True, padx=(6, 0))
+        _sync_pick_styles()
+
+        custom_row = tk.Frame(frame, bg=STITCH_COLORS["card"])
+        custom_row.pack(fill="x", pady=(0, 10))
+        tk.Label(
+            custom_row,
+            text="Hoặc nhập số phút khác:",
+            font=(UI_FONT, 9),
+            bg=STITCH_COLORS["card"],
+            fg=STITCH_COLORS["muted"],
+        ).pack(side="left", padx=(0, 8))
+        mins_entry = tk.Entry(
+            custom_row,
+            textvariable=mins_var,
+            width=8,
+            font=(UI_FONT, 10),
+            relief="solid",
+            bd=1,
+        )
+        mins_entry.pack(side="left")
 
         tk.Label(
-            frame, text="Lời nhắn gửi phụ huynh (ví dụ: Em làm nốt bài tập):", font=("Segoe UI", 10)
-        ).pack(anchor="w")
-        msg_entry = tk.Entry(frame, width=48, font=("Segoe UI", 10))
-        msg_entry.pack(fill="x", pady=(2, 8))
+            frame,
+            text="Lý do ngắn gửi bố/mẹ:",
+            font=(UI_FONT, 9, "bold"),
+            bg=STITCH_COLORS["card"],
+            fg=STITCH_COLORS["text"],
+        ).pack(anchor="w", pady=(0, 4))
+        msg_text = tk.Text(
+            frame,
+            height=3,
+            width=46,
+            font=(UI_FONT, 10),
+            relief="solid",
+            bd=1,
+            wrap="word",
+        )
+        msg_text.pack(fill="x", pady=(0, 10))
 
-        feedback = tk.Label(frame, text="", font=("Segoe UI", 9), wraplength=400, justify="left")
-        feedback.pack(anchor="w", pady=(0, 8))
+        feedback = tk.Label(
+            frame,
+            text="",
+            font=(UI_FONT, 9),
+            bg=STITCH_COLORS["card"],
+            wraplength=400,
+            justify="left",
+        )
+        feedback.pack(anchor="w", pady=(0, 10))
 
-        btn_row = tk.Frame(frame)
+        tk.Frame(frame, bg=STITCH_COLORS["border"], height=1).pack(fill="x", pady=(0, 12))
+        btn_row = tk.Frame(frame, bg=STITCH_COLORS["card"])
         btn_row.pack(fill="x")
-        submit_btn = tk.Button(btn_row, text="Gửi yêu cầu")
+        submit_btn = self._stitch_btn(
+            btn_row, "Gửi yêu cầu", lambda: None, variant="primary"
+        )
 
         def _on_feedback(ok: bool, msg: str) -> None:
             if not win.winfo_exists():
                 return
             submit_btn.config(state="normal")
-            feedback.config(text=msg, fg="#15803d" if ok else "#b91c1c")
+            feedback.config(
+                text=msg,
+                bg=STITCH_COLORS["success_container"] if ok else STITCH_COLORS["error_container"],
+                fg=STITCH_COLORS["on_success_container"] if ok else STITCH_COLORS["on_error_container"],
+                padx=10,
+                pady=6,
+            )
 
         self._form_callbacks[key] = _on_feedback
 
         def _on_submit() -> None:
             submit_btn.config(state="disabled")
-            feedback.config(text="Đang gửi yêu cầu...", fg="#374151")
+            feedback.config(
+                text="Đang gửi yêu cầu...",
+                bg=STITCH_COLORS["surface_low"],
+                fg=STITCH_COLORS["muted"],
+                padx=8,
+                pady=4,
+            )
             raw_mins = mins_var.get()
-            raw_msg = msg_entry.get()
+            raw_msg = msg_text.get("1.0", "end-1c")
 
             def _worker() -> None:
                 resp = self.submit_extra_time_request(raw_mins, raw_msg)
@@ -779,63 +1343,129 @@ class TrayApp:
             threading.Thread(target=_worker, daemon=True).start()
 
         submit_btn.config(command=_on_submit)
-        submit_btn.pack(side="left")
-        tk.Button(btn_row, text="Đóng", command=win.destroy).pack(side="right")
+        self._stitch_btn(btn_row, "Hủy", win.destroy).pack(side="left")
+        submit_btn.pack(side="right")
 
     def _show_unblock_domain_window(self, prefill_domain: str = "") -> None:
+        """Stitch Screen 8b — Modal Em nghĩ trang này bị chặn nhầm."""
         key = "unblock_domain"
         win, frame = self._acquire_window(
             key, "OpenGuard Kids — Em nghĩ trang này bị chặn nhầm"
         )
+
+        header = tk.Frame(frame, bg=STITCH_COLORS["card"])
+        header.pack(fill="x", pady=(0, 14))
         tk.Label(
-            frame,
-            text="Báo trang web bị chặn nhầm",
-            font=("Segoe UI", 12, "bold"),
-            fg="#1d4ed8",
-        ).pack(anchor="w", pady=(0, 8))
+            header,
+            text="⚑",
+            font=(UI_FONT, 14, "bold"),
+            bg=STITCH_COLORS["warning_container"],
+            fg=STITCH_COLORS["on_warning_container"],
+            width=3,
+            pady=6,
+        ).pack(side="left", padx=(0, 10))
+        tcol = tk.Frame(header, bg=STITCH_COLORS["card"])
+        tcol.pack(side="left")
+        tk.Label(
+            tcol,
+            text="Em nghĩ trang này bị chặn nhầm",
+            font=(UI_FONT, 13, "bold"),
+            bg=STITCH_COLORS["card"],
+            fg=STITCH_COLORS["text"],
+        ).pack(anchor="w")
+        tk.Label(
+            tcol,
+            text="Nhờ bố/mẹ kiểm tra và mở lại trang web học tập hữu ích.",
+            font=(UI_FONT, 9),
+            bg=STITCH_COLORS["card"],
+            fg=STITCH_COLORS["muted"],
+        ).pack(anchor="w")
 
         tk.Label(
             frame,
-            text="Tên miền trang web (ví dụ: khoahoc.edu.vn):",
-            font=("Segoe UI", 10),
-        ).pack(anchor="w")
+            text="Tên miền website (ví dụ: khoahoc.edu.vn):",
+            font=(UI_FONT, 9, "bold"),
+            bg=STITCH_COLORS["card"],
+            fg=STITCH_COLORS["text"],
+        ).pack(anchor="w", pady=(0, 4))
         normalized = normalize_domain_input(prefill_domain) or prefill_domain.strip()
         domain_var = tk.StringVar(value=normalized)
-        domain_entry = tk.Entry(frame, textvariable=domain_var, width=48, font=("Segoe UI", 10))
-        domain_entry.pack(fill="x", pady=(2, 4))
+        tk.Entry(
+            frame,
+            textvariable=domain_var,
+            width=46,
+            font=(UI_FONT, 10),
+            relief="solid",
+            bd=1,
+        ).pack(fill="x", pady=(0, 3))
         tk.Label(
             frame,
-            text="Hệ thống chỉ gửi tên miền chính, không gửi đường dẫn chi tiết.",
-            font=("Segoe UI", 8),
-            fg="#4b5563",
-        ).pack(anchor="w", pady=(0, 8))
+            text="Hệ thống chỉ gửi tên miền chính, không gửi đường dẫn chi tiết (NT2).",
+            font=(UI_FONT, 8),
+            bg=STITCH_COLORS["card"],
+            fg=STITCH_COLORS["muted"],
+        ).pack(anchor="w", pady=(0, 10))
 
         tk.Label(
-            frame, text="Lý do em cần mở trang này:", font=("Segoe UI", 10)
-        ).pack(anchor="w")
-        msg_entry = tk.Entry(frame, width=48, font=("Segoe UI", 10))
-        msg_entry.pack(fill="x", pady=(2, 8))
+            frame,
+            text="Lý do ngắn gửi bố/mẹ:",
+            font=(UI_FONT, 9, "bold"),
+            bg=STITCH_COLORS["card"],
+            fg=STITCH_COLORS["text"],
+        ).pack(anchor="w", pady=(0, 4))
+        msg_text = tk.Text(
+            frame,
+            height=3,
+            width=46,
+            font=(UI_FONT, 10),
+            relief="solid",
+            bd=1,
+            wrap="word",
+        )
+        msg_text.pack(fill="x", pady=(0, 10))
 
-        feedback = tk.Label(frame, text="", font=("Segoe UI", 9), wraplength=400, justify="left")
-        feedback.pack(anchor="w", pady=(0, 8))
+        feedback = tk.Label(
+            frame,
+            text="",
+            font=(UI_FONT, 9),
+            bg=STITCH_COLORS["card"],
+            wraplength=400,
+            justify="left",
+        )
+        feedback.pack(anchor="w", pady=(0, 10))
 
-        btn_row = tk.Frame(frame)
+        tk.Frame(frame, bg=STITCH_COLORS["border"], height=1).pack(fill="x", pady=(0, 12))
+        btn_row = tk.Frame(frame, bg=STITCH_COLORS["card"])
         btn_row.pack(fill="x")
-        submit_btn = tk.Button(btn_row, text="Gửi yêu cầu")
+        submit_btn = self._stitch_btn(
+            btn_row, "Gửi yêu cầu", lambda: None, variant="primary"
+        )
 
         def _on_feedback(ok: bool, msg: str) -> None:
             if not win.winfo_exists():
                 return
             submit_btn.config(state="normal")
-            feedback.config(text=msg, fg="#15803d" if ok else "#b91c1c")
+            feedback.config(
+                text=msg,
+                bg=STITCH_COLORS["success_container"] if ok else STITCH_COLORS["error_container"],
+                fg=STITCH_COLORS["on_success_container"] if ok else STITCH_COLORS["on_error_container"],
+                padx=10,
+                pady=6,
+            )
 
         self._form_callbacks[key] = _on_feedback
 
         def _on_submit() -> None:
             submit_btn.config(state="disabled")
-            feedback.config(text="Đang gửi yêu cầu...", fg="#374151")
+            feedback.config(
+                text="Đang gửi yêu cầu...",
+                bg=STITCH_COLORS["surface_low"],
+                fg=STITCH_COLORS["muted"],
+                padx=8,
+                pady=4,
+            )
             raw_dom = domain_var.get()
-            raw_msg = msg_entry.get()
+            raw_msg = msg_text.get("1.0", "end-1c")
 
             def _worker() -> None:
                 resp = self.submit_unblock_domain_request(raw_dom, raw_msg)
@@ -847,35 +1477,134 @@ class TrayApp:
             threading.Thread(target=_worker, daemon=True).start()
 
         submit_btn.config(command=_on_submit)
-        submit_btn.pack(side="left")
-        tk.Button(btn_row, text="Đóng", command=win.destroy).pack(side="right")
+        self._stitch_btn(btn_row, "Hủy", win.destroy).pack(side="left")
+        submit_btn.pack(side="right")
 
     def _show_transparency_window(self) -> None:
+        """Stitch Screen 7 summary — Ứng dụng này ghi nhận gì về em?"""
         win, frame = self._acquire_window("transparency", TRANSPARENCY_TITLE)
         tk.Label(
             frame,
             text=TRANSPARENCY_TITLE,
-            font=("Segoe UI", 12, "bold"),
-            fg="#1d4ed8",
-        ).pack(anchor="w", pady=(0, 8))
+            font=(UI_FONT, 13, "bold"),
+            bg=STITCH_COLORS["card"],
+            fg=STITCH_COLORS["primary"],
+        ).pack(anchor="w", pady=(0, 4))
         tk.Label(
             frame,
-            text=TRANSPARENCY_TEXT,
-            font=("Segoe UI", 10),
-            justify="left",
+            text="OpenGuard Kids luôn minh bạch với em và bố mẹ về mọi thông tin được lưu lại.",
+            font=(UI_FONT, 9),
+            bg=STITCH_COLORS["card"],
+            fg=STITCH_COLORS["muted"],
+        ).pack(anchor="w", pady=(0, 12))
+
+        cols = tk.Frame(frame, bg=STITCH_COLORS["card"])
+        cols.pack(fill="x", pady=(0, 12))
+
+        allow_box = tk.Frame(
+            cols,
+            bg=STITCH_COLORS["success_container"],
+            padx=12,
+            pady=12,
+            highlightthickness=1,
+            highlightbackground=STITCH_COLORS["success"],
+        )
+        allow_box.pack(side="left", fill="both", expand=True, padx=(0, 6))
+        tk.Label(
+            allow_box,
+            text="✓ Có ghi nhận",
+            font=(UI_FONT, 11, "bold"),
+            bg=STITCH_COLORS["success_container"],
+            fg=STITCH_COLORS["on_success_container"],
+        ).pack(anchor="w", pady=(0, 6))
+        for item in (
+            "• Tên ứng dụng em mở (Scratch, Word)",
+            "• Tên miền chính (vd: khanacademy.org)",
+            "• Thời lượng sử dụng mỗi ngày",
+            "• Thời điểm mở app hoặc bị chặn",
+        ):
+            tk.Label(
+                allow_box,
+                text=item,
+                font=(UI_FONT, 9),
+                bg=STITCH_COLORS["success_container"],
+                fg=STITCH_COLORS["on_success_container"],
+                justify="left",
+            ).pack(anchor="w", pady=2)
+
+        deny_box = tk.Frame(
+            cols,
+            bg=STITCH_COLORS["error_container"],
+            padx=12,
+            pady=12,
+            highlightthickness=1,
+            highlightbackground=STITCH_COLORS["error"],
+        )
+        deny_box.pack(side="left", fill="both", expand=True, padx=(6, 0))
+        tk.Label(
+            deny_box,
+            text="✕ KHÔNG bao giờ ghi nhận",
+            font=(UI_FONT, 11, "bold"),
+            bg=STITCH_COLORS["error_container"],
+            fg=STITCH_COLORS["on_error_container"],
+        ).pack(anchor="w", pady=(0, 6))
+        for item in (
+            "• Tin nhắn trò chuyện riêng tư",
+            "• Các phím em gõ trên bàn phím",
+            "• Ảnh chụp màn hình hay camera",
+            "• Địa chỉ URL chi tiết từng trang",
+        ):
+            tk.Label(
+                deny_box,
+                text=item,
+                font=(UI_FONT, 9),
+                bg=STITCH_COLORS["error_container"],
+                fg=STITCH_COLORS["on_error_container"],
+                justify="left",
+            ).pack(anchor="w", pady=2)
+
+        tk.Label(
+            frame,
+            text="• Dữ liệu cũ tự động xóa sau 90 ngày. Tổng đài 111 & trang học tập (111.gov.vn) luôn được mở.",
+            font=(UI_FONT, 9),
+            bg=STITCH_COLORS["surface_low"],
+            fg=STITCH_COLORS["muted"],
+            padx=10,
+            pady=8,
             wraplength=480,
-        ).pack(anchor="w", pady=(0, 10))
-        tk.Button(frame, text="Em đã hiểu", command=win.destroy).pack(anchor="e")
+            justify="left",
+        ).pack(fill="x", pady=(0, 12))
+
+        btn_row = tk.Frame(frame, bg=STITCH_COLORS["card"])
+        btn_row.pack(fill="x")
+        privacy_url = self._derive_privacy_url()
+        if privacy_url:
+            self._stitch_btn(
+                btn_row,
+                "Mở trang chi tiết trên trình duyệt",
+                lambda: self._open_url_fn(privacy_url),
+            ).pack(side="left")
+        self._stitch_btn(frame if not privacy_url else btn_row, "Em đã hiểu", win.destroy, variant="primary").pack(side="right")
 
     def _show_info_window(self, title: str, message: str) -> None:
         win, frame = self._acquire_window("info", title)
         tk.Label(
-            frame, text=title, font=("Segoe UI", 11, "bold"), fg="#1d4ed8"
+            frame,
+            text=title,
+            font=(UI_FONT, 11, "bold"),
+            bg=STITCH_COLORS["card"],
+            fg=STITCH_COLORS["primary"],
         ).pack(anchor="w", pady=(0, 6))
         tk.Label(
-            frame, text=message, font=("Segoe UI", 10), wraplength=420, justify="left"
-        ).pack(anchor="w", pady=(0, 10))
-        tk.Button(frame, text="Đóng", command=win.destroy).pack(anchor="e")
+            frame,
+            text=message,
+            font=(UI_FONT, 10),
+            bg=STITCH_COLORS["card"],
+            fg=STITCH_COLORS["text"],
+            wraplength=420,
+            justify="left",
+        ).pack(anchor="w", pady=(0, 12))
+        self._stitch_btn(frame, "Đóng", win.destroy, variant="primary").pack(anchor="e")
 
     def run(self) -> int:
         menu = pystray.Menu(

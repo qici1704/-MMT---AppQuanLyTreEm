@@ -1,5 +1,10 @@
-<div class="enroll-box">
-  <div class="muted">Mã ghép 1 lần (hết hạn lúc <code>{{ expires_at }}</code>):</div>
+<div class="enroll-code-box">
+  <span class="label-md muted">Mã ghép đôi dùng một lần</span>
   <div class="enroll-code">{{ enroll_code }}</div>
-  <div class="muted" style="font-size:12.5px;">Đã ghi nhận đồng ý NĐ 13/2023 lúc <code>{{ consent_recorded_at }}</code></div>
+  <span class="body-sm muted tabular-nums">
+    Hết hạn lúc <strong style="color:var(--text);">{{ expires_at }}</strong> (hiệu lực 10 phút)
+  </span>
+  <span class="body-sm muted tabular-nums" style="font-size:12px;">
+    Đã ghi nhận đồng ý NĐ 13/2023 lúc <code>{{ consent_recorded_at }}</code>
+  </span>
 </div>

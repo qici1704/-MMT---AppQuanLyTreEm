@@ -1,0 +1,45 @@
+{% from "_icons.html" import icon %}
+{% if feedback %}
+  <div class="alert {{ feedback.level }}" style="margin-bottom:12px;">
+    {{ icon("check_circle" if feedback.level == 'success' else "block", 18) }}
+    <span>{{ feedback.message }}</span>
+  </div>
+{% endif %}
+
+<div style="display:flex; flex-direction:column; gap:12px;">
+  {% for req in requests_list %}
+    <div class="surface-box" style="display:flex; flex-direction:column; gap:8px;">
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
+        <span class="title-md">
+          {% if req.type == 'extra_time' %}
+            Xin thêm giờ (+{{ req.subject }} phút)
+          {% else %}
+            Báo trang bị chặn nhầm (<code>{{ req.subject }}</code>)
+          {% endif %}
+        </span>
+        <span class="badge sm {{ req.status }}">
+          {{ req.status_label }}
+        </span>
+      </div>
+
+      <p class="body-sm muted tabular-nums" style="margin:0;">
+        Em gửi lúc {{ req.created_at }}{% if req.message %}: “{{ req.message }}”{% endif %}
+      </p>
+
+      <div style="border-radius:var(--radius-md); background:var(--surface-lowest); border:1px solid var(--outline-variant); padding:8px 12px; display:flex; align-items:flex-start; gap:8px;">
+        {% if req.parent_reply %}
+          <span style="color:{{ 'var(--success)' if req.status == 'approved' else 'var(--error)' }}; margin-top:1px;">{{ icon("chat_bubble", 16) }}</span>
+          <span class="body-sm">
+            <strong>Phản hồi của bố/mẹ:</strong> “{{ req.parent_reply }}”
+          </span>
+        {% else %}
+          <span class="body-sm muted">Bố/mẹ đang xem xét yêu cầu này.</span>
+        {% endif %}
+      </div>
+    </div>
+  {% else %}
+    <div class="surface-box">
+      <p class="body-sm muted" style="margin:0;">Em chưa gửi yêu cầu nào. Khi cần xin thêm giờ hoặc mở trang học tập, hãy bấm nút ở phía trên nhé.</p>
+    </div>
+  {% endfor %}
+</div>

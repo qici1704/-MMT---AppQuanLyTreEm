@@ -1,37 +1,40 @@
 {% if feedback %}
-  <div class="alert {{ feedback.level }}">{{ feedback.message }}</div>
+  <div class="alert {{ feedback.level }}" style="margin-bottom:12px;">{{ feedback.message }}</div>
 {% endif %}
 
-<p class="muted" style="margin-top:0;">
+<p class="body-sm muted tabular-nums" style="margin:0 0 10px;">
   Lần xóa dữ liệu gần nhất trên máy chủ:
-  <strong><code>{{ status.data_wiped_at or 'Chưa từng xóa' }}</code></strong>
+  <strong style="color:var(--text);"><code>{{ status.data_wiped_at or 'Chưa từng xóa' }}</code></strong>
 </p>
 
 <div class="table-wrap">
-  <table>
+  <table class="ogk-table">
     <thead>
       <tr>
-        <th>Thiết bị</th>
-        <th>Trạng thái xóa cache cục bộ</th>
-        <th>Lệnh phát lúc</th>
-        <th>Xác nhận lúc</th>
+        <th scope="col">Thiết bị</th>
+        <th scope="col">Trạng thái xóa cache cục bộ</th>
+        <th scope="col">Lệnh phát lúc</th>
+        <th scope="col">Xác nhận lúc</th>
       </tr>
     </thead>
     <tbody>
       {% for d in status.devices %}
         <tr>
-          <td><strong>{{ d.device_name }}</strong><br/><span class="muted"><code>{{ d.device_id }}</code></span></td>
+          <td>
+            <strong>{{ d.device_name }}</strong><br/>
+            <span class="body-sm muted"><code>{{ d.device_id }}</code></span>
+          </td>
           <td>
             {% if d.status == 'confirmed' %}
-              <span class="badge approved">Đã xác nhận xóa cache</span>
+              <span class="badge sm approved">Đã xác nhận xóa cache</span>
             {% elif d.status == 'pending' %}
-              <span class="badge pending">Đang chờ máy kết nối lại</span>
+              <span class="badge sm pending">Đang chờ máy kết nối lại</span>
             {% else %}
-              <span class="badge offline">Chưa có lệnh xóa</span>
+              <span class="badge sm">Chưa có lệnh xóa</span>
             {% endif %}
           </td>
-          <td><code>{{ d.issued_at or '-' }}</code></td>
-          <td><code>{{ d.acked_at or '-' }}</code></td>
+          <td class="tabular-nums"><code>{{ d.issued_at or '-' }}</code></td>
+          <td class="tabular-nums"><code>{{ d.acked_at or '-' }}</code></td>
         </tr>
       {% else %}
         <tr><td colspan="4" class="muted">Trẻ chưa có thiết bị nào đang hoạt động.</td></tr>
