@@ -165,6 +165,26 @@ def db_session(tmp_path: Path) -> Generator[Session, None, None]:
             old_value={"quota": {"weekday_minutes": 60}},
             new_value={"policy_version": 2, "quota": {"weekday_minutes": 90}, "dns": {"safe_search": True}},
         )
+        record_audit(
+            db,
+            action="command_issued",
+            actor_user_id="usr_parent1",
+            actor_username="parent1",
+            actor_role="parent",
+            child_id="ch_01",
+            ip_address="127.0.0.1",
+            new_value={"command_id": "cmd_01", "device_id": "dev_01", "type": "add_time", "payload": {"minutes": 15}},
+        )
+        record_audit(
+            db,
+            action="data_wiped",
+            actor_user_id="usr_parent1",
+            actor_username="parent1",
+            actor_role="parent",
+            child_id="ch_01",
+            ip_address="127.0.0.1",
+            new_value={"data_wiped_at": "2026-12-25T10:00:00Z"},
+        )
         db.commit()
         yield db
     finally:
@@ -236,6 +256,11 @@ def test_child_portal_auth_role_isolation_and_anti_idor(client: TestClient):
     assert "khanacademy.org" in html
     assert "Mẹ đồng ý thêm 15 phút nhé" in html
     assert "60p → 90p" in html
+    assert "Gửi lệnh điều khiển máy" in html
+    assert "Cộng thêm 15 phút sử dụng" in html
+    assert "Xóa dữ liệu hoạt động" in html
+    assert "command_issued" not in html
+    assert "data_wiped" not in html
     assert "Biểu đồ thời lượng em dùng theo giờ hôm nay" in html
     # Không bao giờ rò rỉ dữ liệu của Bé Bình (ch_02)
     assert "Bé Bình" not in html

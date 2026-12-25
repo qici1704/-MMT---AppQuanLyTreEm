@@ -176,7 +176,8 @@ class TestCatalogAndF2Acceptance(unittest.TestCase):
                 self.assertTrue(is_valid_domain(domain), f"Tên miền lỗi cú pháp: {domain}")
 
     def test_category_alias_adult_sim_matches_inappropriate_sim(self) -> None:
-        self.assertEqual(canonicalize_category("adult_sim"), "inappropriate_sim")
+        for alias in ("adult_sim", "gambling", "violence", "malware"):
+            self.assertEqual(canonicalize_category(alias), "inappropriate_sim")
         engine = DnsPolicyEngine(
             catalog=self.catalog,
             initial_policy={
@@ -281,6 +282,24 @@ class TestPolicyPriority(unittest.TestCase):
         canary_dec = engine.evaluate("use-application-dns.net")
         self.assertEqual(canary_dec.action, "block")
         self.assertTrue(canary_dec.force_nxdomain)
+        self.assertTrue(canary_dec.suppress_event)
+
+    def test_nt6_hotline_floor_preserved_even_if_removed_from_policy(self) -> None:
+        engine = DnsPolicyEngine(
+            initial_policy={
+                "safe_search": True,
+                "always_allow_domains": [],
+                "allowed_domains": [],
+                "blocked_domains": ["111.gov.vn", "tongdai111.vn"],
+                "blocked_categories": ["uncategorized"],
+                "doh_blocklist": [],
+            },
+            policy_id="pol_nt6_floor",
+            updated_by="Phụ huynh A",
+        )
+        self.assertEqual(engine.evaluate("111.gov.vn").action, "allow")
+        self.assertEqual(engine.evaluate("sub.111.gov.vn").action, "allow")
+        self.assertEqual(engine.evaluate("tongdai111.vn").action, "allow")
 
 
 class TestDnsProxyLiveUdpAndContract(unittest.TestCase):
@@ -352,7 +371,8 @@ class TestDnsProxyLiveUdpAndContract(unittest.TestCase):
                 blocked_events = [e for e in events if e["type"] == "blocked_domain"]
                 query_events = [e for e in events if e["type"] == "domain_query"]
 
-            self.assertGreaterEqual(len(blocked_events), 2)
+            # DoH canary trả NXDOMAIN nhưng không phát sự kiện blocked_domain (tránh bật popup Tray nhầm)
+            self.assertEqual(len(blocked_events), 1)
             first_block = blocked_events[0]
             self.assertEqual(first_block["subject"], "example-social.test")
             self.assertEqual(first_block["policy_id"], "pol_v1")

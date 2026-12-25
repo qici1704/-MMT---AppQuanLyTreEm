@@ -40,6 +40,9 @@ CATEGORY_ALIASES: dict[str, str] = {
     "gaming": "games",
     "tro_choi": "games",
     "adult_sim": "inappropriate_sim",
+    "gambling": "inappropriate_sim",
+    "violence": "inappropriate_sim",
+    "malware": "inappropriate_sim",
     "inappropriate": "inappropriate_sim",
     "age_inappropriate": "inappropriate_sim",
     "khong_phu_hop": "inappropriate_sim",
@@ -78,6 +81,14 @@ DEFAULT_DOH_BLOCKLIST: tuple[str, ...] = (
     "doh.dns.sb",
     "dns.alidns.com",
     "doh.pub",
+)
+
+# Sàn cứng NT6: Tổng đài Quốc gia Bảo vệ Trẻ em luôn được miễn chặn khi bộ lọc đang bật
+HARDCODED_NT6_DOMAINS: frozenset[str] = frozenset(
+    {
+        "111.gov.vn",
+        "tongdai111.vn",
+    }
 )
 
 # Danh sách miễn chặn vĩnh viễn theo NT6 (ưu tiên cao nhất)

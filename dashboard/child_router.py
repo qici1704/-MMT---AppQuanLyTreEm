@@ -81,11 +81,18 @@ CATEGORY_LABELS_VI: dict[str, str] = {
 ACTION_LABELS_VI: dict[str, str] = {
     "policy_updated": "Cập nhật luật sử dụng",
     "request_resolved": "Phản hồi yêu cầu của em",
+    "command_issued": "Gửi lệnh điều khiển máy",
     "device_command": "Gửi lệnh điều khiển máy",
     "device_enrolled": "Ghép đôi máy tính",
     "device_revoked": "Gỡ liên kết máy tính",
+    "data_wiped": "Xóa dữ liệu hoạt động",
     "child_data_deleted": "Xóa dữ liệu hoạt động",
+    "child_created": "Tạo hồ sơ học sinh",
+    "enroll_code_created": "Tạo mã ghép đôi thiết bị",
+    "clock_tamper_detected": "Phát hiện lệch đồng hồ hệ thống",
+    "retention_purge": "Dọn dữ liệu hết hạn lưu trữ",
     "account_locked": "Tạm khóa đăng nhập do nhập sai nhiều lần",
+    "ip_rate_limited": "Tạm chặn IP đăng nhập sai nhiều lần",
 }
 
 
@@ -204,8 +211,11 @@ def _format_audit_summary(item: dict[str, Any]) -> str:
         reply = new_val.get("parent_reply") or ""
         return f"Bố mẹ {status_vi}" + (f": “{reply}”" if reply else "")
 
-    if action == "device_command" and isinstance(new_val, dict):
-        cmd_type = new_val.get("type", "")
+    if action in ("command_issued", "device_command") and isinstance(new_val, dict):
+        cmd_type = str(new_val.get("type") or "")
+        payload = new_val.get("payload") if isinstance(new_val.get("payload"), dict) else {}
+        if cmd_type == "add_time" and payload.get("minutes") is not None:
+            return f"Cộng thêm {payload['minutes']} phút sử dụng"
         mapping = {
             "lock_now": "Khóa máy ngay",
             "unlock": "Mở khóa máy",
@@ -213,6 +223,33 @@ def _format_audit_summary(item: dict[str, Any]) -> str:
             "wipe_cache": "Xóa bộ nhớ đệm cục bộ",
         }
         return mapping.get(cmd_type, f"Lệnh {cmd_type}")
+
+    if action in ("data_wiped", "child_data_deleted"):
+        return "Đã xóa dữ liệu hoạt động của em theo yêu cầu phụ huynh"
+
+    if action == "child_created" and isinstance(new_val, dict):
+        name = new_val.get("name") or "học sinh"
+        age_group = new_val.get("age_group")
+        return f"Tạo hồ sơ {name}" + (f" (nhóm {age_group} tuổi)" if age_group else "")
+
+    if action == "enroll_code_created":
+        return "Phụ huynh tạo mã ghép đôi (đã xác nhận đồng thuận)"
+
+    if action == "device_enrolled" and isinstance(new_val, dict):
+        dev_name = new_val.get("device_name") or "máy tính mới"
+        return f"Đã kết nối thiết bị {dev_name}"
+
+    if action == "device_revoked":
+        return "Đã gỡ liên kết thiết bị khỏi hồ sơ"
+
+    if action == "clock_tamper_detected":
+        return "Đồng hồ máy tính lệch so với máy chủ"
+
+    if action == "retention_purge":
+        return "Hệ thống dọn các bản ghi đã quá thời hạn lưu trữ"
+
+    if action in ("account_locked", "ip_rate_limited"):
+        return "Tạm khóa đăng nhập để bảo vệ tài khoản"
 
     if isinstance(new_val, dict):
         return json.dumps(new_val, ensure_ascii=False)
