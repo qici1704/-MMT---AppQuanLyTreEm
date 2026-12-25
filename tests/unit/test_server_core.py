@@ -204,7 +204,17 @@ def test_enroll_token_refresh_expired_and_revoke_match_agent_contract(client: Te
     p1 = _login(client, "parent1", "Parent1@123")
     csrf = {"X-CSRF-Token": p1["csrf_token"]}
 
-    code_resp = client.post("/api/v1/children/ch_01/enroll-codes", headers=csrf)
+    # Missing consent_accepted (or default omitted) must be rejected under Decree 13/2023
+    no_consent = client.post("/api/v1/children/ch_01/enroll-codes", headers=csrf)
+    assert no_consent.status_code == 400
+    assert no_consent.json()["code"] == "invalid_payload"
+
+    code_resp = client.post(
+        "/api/v1/children/ch_01/enroll-codes",
+        json={"consent_accepted": True},
+        headers=csrf,
+    )
+    assert code_resp.status_code == 201
     code = code_resp.json()["enroll_code"]
 
     # Enroll succeeds with exact docs/api_contract.md keys
@@ -245,7 +255,11 @@ def test_enroll_token_refresh_expired_and_revoke_match_agent_contract(client: Te
     assert reuse.json()["code"] == "enroll_code_used"
 
     # Expired code returns 400 enroll_code_expired
-    code2 = client.post("/api/v1/children/ch_01/enroll-codes", headers=csrf).json()["enroll_code"]
+    code2 = client.post(
+        "/api/v1/children/ch_01/enroll-codes",
+        json={"consent_accepted": True},
+        headers=csrf,
+    ).json()["enroll_code"]
     row = db_session.get(EnrollCode, code2)
     assert row is not None
     row.expires_at = utcnow() - timedelta(minutes=1)

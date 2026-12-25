@@ -374,17 +374,20 @@ def child_login_submit(
 
     user = db.scalar(select(User).where(User.username == username.strip()))
 
-    if user is not None and user.locked_until is not None and user.locked_until > now:
-        retry = max(1, int((user.locked_until - now).total_seconds()))
-        return templates.TemplateResponse(
-            request,
-            "child/login.html",
-            {
-                "error": f"Tài khoản đang tạm khóa do nhập sai 5 lần. Em thử lại sau {retry} giây nhé."
-            },
-            status_code=429,
-            headers={"Retry-After": str(retry)},
-        )
+    if user is not None and user.locked_until is not None:
+        if user.locked_until > now:
+            retry = max(1, int((user.locked_until - now).total_seconds()))
+            return templates.TemplateResponse(
+                request,
+                "child/login.html",
+                {
+                    "error": f"Tài khoản đang tạm khóa do nhập sai 5 lần. Em thử lại sau {retry} giây nhé."
+                },
+                status_code=429,
+                headers={"Retry-After": str(retry)},
+            )
+        user.failed_attempts = 0
+        user.locked_until = None
 
     if user is None or not verify_password(user.password_hash, password):
         ip_count, ip_retry_after = login_ip_limiter.record_failure(ip)
