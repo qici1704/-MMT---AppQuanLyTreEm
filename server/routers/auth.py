@@ -57,14 +57,17 @@ def login(
 
     user = db.scalar(select(User).where(User.username == body.username.strip()))
 
-    if user is not None and user.locked_until is not None and user.locked_until > now:
-        retry_after = max(1, int((user.locked_until - now).total_seconds()))
-        raise APIError(
-            429,
-            "rate_limited",
-            "Tài khoản đang bị tạm khóa 15 phút do nhập sai mật khẩu quá 5 lần.",
-            headers={"Retry-After": str(retry_after)},
-        )
+    if user is not None and user.locked_until is not None:
+        if user.locked_until > now:
+            retry_after = max(1, int((user.locked_until - now).total_seconds()))
+            raise APIError(
+                429,
+                "rate_limited",
+                "Tài khoản đang bị tạm khóa 15 phút do nhập sai mật khẩu quá 5 lần.",
+                headers={"Retry-After": str(retry_after)},
+            )
+        user.failed_attempts = 0
+        user.locked_until = None
 
     if user is None or not verify_password(user.password_hash, body.password):
         ip_count, ip_retry_after = login_ip_limiter.record_failure(ip)

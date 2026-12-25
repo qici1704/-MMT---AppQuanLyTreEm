@@ -158,6 +158,10 @@ def test_dashboard_full_parent_htmx_flow(client: TestClient):
     assert r_legacy_data.status_code == 303
     assert r_legacy_data.headers["location"] == "/dashboard/reports?child_id=ch_01#privacy"
 
+    # Consent checkbox must NOT be pre-checked (Decree 13/2023)
+    assert 'name="consent_accepted" value="true" checked' not in r_home.text
+    assert 'name="consent_accepted" value="true" required' in r_home.text
+
     # 1. Create 8-char enroll code via HTMX and enroll an Agent
     r_code = client.post(
         "/dashboard/children/ch_01/enroll-codes",

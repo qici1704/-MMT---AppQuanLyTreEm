@@ -32,7 +32,7 @@ router = APIRouter(prefix="/api/v1", tags=["enroll"])
 
 
 class CreateEnrollCodeRequest(BaseModel):
-    consent_accepted: bool = True
+    consent_accepted: bool = False
     consent_note: str | None = Field(default=None, max_length=500)
 
 
@@ -56,6 +56,7 @@ def create_enroll_code(
     auth: AuthContext = Depends(require_roles("parent", "admin", check_csrf=True)),
     db: Session = Depends(get_db),
 ):
+    child = get_authorized_child(db, auth.user, child_id)
     payload = body or CreateEnrollCodeRequest()
     if not payload.consent_accepted:
         raise APIError(
@@ -64,7 +65,6 @@ def create_enroll_code(
             "Phụ huynh bắt buộc xác nhận đồng ý (consent_accepted=true) theo NĐ 13/2023 khi tạo mã ghép.",
         )
 
-    child = get_authorized_child(db, auth.user, child_id)
     now = utcnow()
     expires_at = now + timedelta(minutes=settings.enroll_code_ttl_minutes)
 

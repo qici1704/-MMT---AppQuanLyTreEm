@@ -108,6 +108,7 @@ def _login(client: TestClient, username: str, password: str) -> dict:
 def _enroll_device(client: TestClient, csrf_token: str, child_id: str = "ch_01") -> dict:
     code = client.post(
         f"/api/v1/children/{child_id}/enroll-codes",
+        json={"consent_accepted": True},
         headers={"X-CSRF-Token": csrf_token},
     ).json()["enroll_code"]
     r = client.post(
@@ -516,7 +517,11 @@ def test_tls_self_signed_cert_generator(tmp_path: Path):
     assert all(c in "0123456789abcdef" for c in sha256_hex)
 
 
-def test_password_min_length_and_ip_rate_limit(client: TestClient):
+def test_password_min_length_and_ip_rate_limit(
+    client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
+):
+    from server.config import settings
+
     # 1. Password shorter than 10 chars rejected when creating child account (F5)
     p1 = _login(client, "parent1", "Parent1@123")
     csrf = {"X-CSRF-Token": p1["csrf_token"]}
@@ -535,34 +540,129 @@ def test_password_min_length_and_ip_rate_limit(client: TestClient):
     )
     assert strong.status_code == 201
 
-    # 2. IP rate limit triggers after 10 failed logins across different usernames from same IP
+    # 2. By default (trust_proxy_headers=False), forged X-Forwarded-For CANNOT bypass IP rate limit
     client.cookies.clear()
-    attacker_hdr = {"X-Forwarded-For": "203.0.113.55"}
     for i in range(10):
         r = client.post(
             "/api/v1/auth/login",
             json={"username": f"nonexistent_{i}", "password": "WrongPassword123"},
+            headers={"X-Forwarded-For": f"198.51.100.{i + 1}"},
+        )
+        assert r.status_code == 401
+
+    spoofed = client.post(
+        "/api/v1/auth/login",
+        json={"username": "parent1", "password": "Parent1@123"},
+        headers={"X-Forwarded-For": "203.0.113.99"},
+    )
+    assert spoofed.status_code == 429
+    assert spoofed.json()["code"] == "rate_limited"
+    assert int(spoofed.headers["Retry-After"]) > 0
+
+    # 3. When trust_proxy_headers=True (behind reverse proxy), distinct X-Forwarded-For IPs are tracked separately
+    login_ip_limiter.reset()
+    monkeypatch.setattr(settings, "trust_proxy_headers", True)
+    attacker_hdr = {"X-Forwarded-For": "203.0.113.55"}
+    for i in range(10):
+        r = client.post(
+            "/api/v1/auth/login",
+            json={"username": f"spray_{i}", "password": "WrongPassword123"},
             headers=attacker_hdr,
         )
         assert r.status_code == 401
 
-    # 11th request from same IP blocked with 429 even with valid credentials
     blocked = client.post(
         "/api/v1/auth/login",
         json={"username": "parent1", "password": "Parent1@123"},
         headers=attacker_hdr,
     )
     assert blocked.status_code == 429
-    assert blocked.json()["code"] == "rate_limited"
-    assert int(blocked.headers["Retry-After"]) > 0
 
-    # Different IP is unaffected and can log in cleanly
     other_ip = client.post(
         "/api/v1/auth/login",
         json={"username": "parent1", "password": "Parent1@123"},
         headers={"X-Forwarded-For": "203.0.113.99"},
     )
     assert other_ip.status_code == 200
+
+    # 4. After 15-minute lockout expires, failed_attempts resets to 0 (single wrong password does not re-lock immediately)
+    login_ip_limiter.reset()
+    monkeypatch.setattr(settings, "trust_proxy_headers", False)
+    for _ in range(5):
+        assert client.post("/api/v1/auth/login", json={"username": "parent2", "password": "WrongPassword123"}).status_code == 401
+    p2_user = db_session.get(User, "usr_parent2")
+    assert p2_user is not None and p2_user.locked_until is not None
+    # Simulate 15-minute lockout expiry
+    p2_user.locked_until = utcnow() - timedelta(seconds=1)
+    db_session.commit()
+
+    # 1 wrong password after expiry should yield 401 and set failed_attempts=1 (not re-locked!)
+    r_after = client.post("/api/v1/auth/login", json={"username": "parent2", "password": "WrongPassword123"})
+    assert r_after.status_code == 401
+    db_session.refresh(p2_user)
+    assert p2_user.failed_attempts == 1
+    assert p2_user.locked_until is None
+    # Correct password now succeeds
+    assert client.post("/api/v1/auth/login", json={"username": "parent2", "password": "Parent2@123"}).status_code == 200
+
+
+def test_csv_formula_injection_sanitized(client: TestClient, db_session: Session):
+    p1 = _login(client, "parent1", "Parent1@123")
+    dev = _enroll_device(client, p1["csrf_token"])
+    bearer = {"Authorization": f"Bearer {dev['access_token']}"}
+
+    # Inject dangerous Excel formula prefixes into child name and app subject
+    child = db_session.get(Child, "ch_01")
+    assert child is not None
+    child.name = "=CMD|' /C calc'!A0"
+    db_session.commit()
+
+    now_dt = utcnow()
+    today_str = now_dt.date().isoformat()
+    assert client.post(
+        "/api/v1/events",
+        json={
+            "idempotency_key": "batch-csv-inj-1",
+            "events": [
+                {
+                    "ts": format_utc(now_dt),
+                    "device_id": dev["device_id"],
+                    "child_id": "ch_01",
+                    "type": "app_stop",
+                    "subject": "+evil.exe",
+                    "duration_sec": 60,
+                    "policy_id": "pol_01",
+                },
+                {
+                    "ts": format_utc(now_dt),
+                    "device_id": dev["device_id"],
+                    "child_id": "ch_01",
+                    "type": "blocked_app",
+                    "subject": "@SUM(1,2).exe",
+                    "duration_sec": 0,
+                    "policy_id": "pol_01",
+                },
+                {
+                    "ts": format_utc(now_dt),
+                    "device_id": dev["device_id"],
+                    "child_id": "ch_01",
+                    "type": "app_start",
+                    "subject": "-calc.exe",
+                    "duration_sec": 30,
+                    "policy_id": "pol_01",
+                },
+            ],
+        },
+        headers=bearer,
+    ).status_code == 200
+
+    csv_resp = client.get(f"/api/v1/reports/children/ch_01/export?format=csv&range=day&date={today_str}")
+    assert csv_resp.status_code == 200
+    csv_text = csv_resp.content.decode("utf-8-sig")
+    assert "'=CMD|' /C calc'!A0" in csv_text
+    assert "'+evil.exe" in csv_text
+    assert "'@SUM(1,2).exe" in csv_text
+    assert "'-calc.exe" in csv_text
 
 
 def test_report_timeline_and_csv_pdf_export(client: TestClient):

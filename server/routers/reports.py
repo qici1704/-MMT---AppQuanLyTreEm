@@ -39,15 +39,32 @@ def _pdf_escape(text: str) -> str:
     return text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
 
 
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _csv_safe_cell(value: Any) -> Any:
+    """Neutralize CSV/Excel formula injection (OWASP CSV Injection)."""
+    if isinstance(value, str) and value:
+        stripped = value.lstrip(" ")
+        if value[0] in _CSV_FORMULA_PREFIXES or (stripped and stripped[0] in _CSV_FORMULA_PREFIXES):
+            return "'" + value
+    return value
+
+
+def _write_csv_row(writer: csv.writer, row: list[Any]) -> None:
+    writer.writerow([_csv_safe_cell(cell) for cell in row])
+
+
 def _build_report_csv(report: dict[str, Any]) -> bytes:
     buf = io.StringIO()
     writer = csv.writer(buf)
 
-    writer.writerow(["OpenGuard Kids — Báo cáo hoạt động"])
-    writer.writerow(["Hồ sơ trẻ", report["child_name"], "Mã hồ sơ", report["child_id"]])
-    writer.writerow(["Kỳ báo cáo", report["range"], "Từ ngày", report["from_date"], "Đến ngày", report["to_date"]])
-    writer.writerow(["Tổng thời gian (phút)", report["total_active_minutes"], "Hạn mức ngày (phút)", report["quota_minutes"]])
-    writer.writerow(
+    _write_csv_row(writer, ["OpenGuard Kids — Báo cáo hoạt động"])
+    _write_csv_row(writer, ["Hồ sơ trẻ", report["child_name"], "Mã hồ sơ", report["child_id"]])
+    _write_csv_row(writer, ["Kỳ báo cáo", report["range"], "Từ ngày", report["from_date"], "Đến ngày", report["to_date"]])
+    _write_csv_row(writer, ["Tổng thời gian (phút)", report["total_active_minutes"], "Hạn mức ngày (phút)", report["quota_minutes"]])
+    _write_csv_row(
+        writer,
         [
             "Chặn ứng dụng",
             report["blocked_counts"]["app"],
@@ -55,28 +72,28 @@ def _build_report_csv(report: dict[str, Any]) -> bytes:
             report["blocked_counts"]["domain"],
             "Tổng lần chặn",
             report["blocked_counts"]["total"],
-        ]
+        ],
     )
     writer.writerow([])
 
-    writer.writerow(["PHÂN BỔ THỜI LƯỢNG", "Thời lượng (phút)", "Thời lượng (giây)", "Số lần bị chặn"])
+    _write_csv_row(writer, ["PHÂN BỔ THỜI LƯỢNG", "Thời lượng (phút)", "Thời lượng (giây)", "Số lần bị chặn"])
     for slot in report["timeline"]:
-        writer.writerow([slot["label"], slot["minutes"], slot["duration_sec"], slot["blocked_count"]])
+        _write_csv_row(writer, [slot["label"], slot["minutes"], slot["duration_sec"], slot["blocked_count"]])
     writer.writerow([])
 
-    writer.writerow(["TOP 10 ỨNG DỤNG", "Thời lượng (phút)", "Thời lượng (giây)", "Số phiên"])
+    _write_csv_row(writer, ["TOP 10 ỨNG DỤNG", "Thời lượng (phút)", "Thời lượng (giây)", "Số phiên"])
     for app in report["top_apps"]:
-        writer.writerow([app["app_name"], app["minutes"], app["duration_sec"], app["count"]])
+        _write_csv_row(writer, [app["app_name"], app["minutes"], app["duration_sec"], app["count"]])
     writer.writerow([])
 
-    writer.writerow(["TOP 10 TÊN MIỀN", "Tổng lượt", "Lượt truy vấn", "Lượt bị chặn"])
+    _write_csv_row(writer, ["TOP 10 TÊN MIỀN", "Tổng lượt", "Lượt truy vấn", "Lượt bị chặn"])
     for dom in report["top_domains"]:
-        writer.writerow([dom["domain"], dom["total_count"], dom["query_count"], dom["blocked_count"]])
+        _write_csv_row(writer, [dom["domain"], dom["total_count"], dom["query_count"], dom["blocked_count"]])
     writer.writerow([])
 
-    writer.writerow(["CÁC LẦN CHẶN GẦN NHẤT", "Loại", "Đối tượng", "Thiết bị"])
+    _write_csv_row(writer, ["CÁC LẦN CHẶN GẦN NHẤT", "Loại", "Đối tượng", "Thiết bị"])
     for b in report["recent_blocks"]:
-        writer.writerow([b["ts"], b["type"], b["subject"], b["device_id"]])
+        _write_csv_row(writer, [b["ts"], b["type"], b["subject"], b["device_id"]])
 
     # UTF-8 BOM so Microsoft Excel displays Vietnamese diacritics properly
     return ("\ufeff" + buf.getvalue()).encode("utf-8")

@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     lockout_minutes: int = 15
     login_ip_max_attempts: int = 10
     login_ip_window_seconds: int = 900  # 15 minutes
+    trust_proxy_headers: bool = False  # Only trust X-Forwarded-For behind a reverse proxy
 
     # Enroll & Device token settings (4.3, F4, F5)
     enroll_code_length: int = 8
