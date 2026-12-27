@@ -62,9 +62,10 @@ Lệnh trên sẽ tự động sinh chứng chỉ RSA-2048 (`server/certs/server
 ```text
 [TLS] Generated self-signed cert. OGK_CERT_SHA256=<64-hex-chars>
 ```
+*Lưu ý triển khai:* Mặc định `trust_proxy_headers=False` (chỉ tin IP kết nối trực tiếp để chống giả mạo `X-Forwarded-For`). Nếu đặt server sau reverse proxy, đặt biến môi trường `TRUST_PROXY_HEADERS=true`.
 
 ### Bước 4: Cài đặt, ghép đôi & chạy Windows Agent
-Đăng nhập Dashboard phụ huynh (`parent1` / `Parent1@123`) → chọn **Bé An** → bấm **Tạo mã ghép 8 ký tự** (hạn 10 phút, ví dụ `A7K9M2P4`).
+Đăng nhập Dashboard phụ huynh (`parent1` / `Parent1@123`) → chọn **Bé An** → tích ô **Đồng ý cài đặt minh bạch & tối thiểu dữ liệu (NĐ 13/2023)** (không tích sẵn; gọi trực tiếp API `POST /api/v1/children/{child_id}/enroll-codes` bắt buộc gửi `{"consent_accepted": true}`) → bấm **Tạo mã ghép 8 ký tự** (hạn 10 phút, ví dụ `A7K9M2P4`).
 
 #### Cách A — Cài đặt tự động dưới dạng Windows Service + Tray trên Windows sạch (≤ 15 phút)
 1. Mở **PowerShell với quyền Administrator** tại thư mục gốc dự án và chạy `install_service.ps1`:
