@@ -1,14 +1,15 @@
 # OpenGuard Kids — Hệ thống Quản lý Máy tính Trẻ em
 
-> Tài liệu giao tiếp đầy đủ: [docs/api_contract.md](docs/api_contract.md) · Phụ lục kỹ thuật M5–M6: [docs/appendix_m5_m6.md](docs/appendix_m5_m6.md) · Checklist máy sạch: [docs/agent_handover_checklist.md](docs/agent_handover_checklist.md).
+> Tài liệu giao tiếp đầy đủ: [docs/api_contract.md](docs/api_contract.md) · Chính sách quyền riêng tư: [docs/PRIVACY.md](docs/PRIVACY.md) · Mô hình mối đe dọa: [docs/THREATMODEL.md](docs/THREATMODEL.md).
 
 ## 1. Cấu trúc thư mục
 - `server/` — Máy chủ FastAPI + SQLite (WAL), Alembic migrations, seed demo, HTTPS/WSS TLS 1.2+.
 - `dashboard/` — Giao diện Dashboard phụ huynh (`/dashboard`) và cổng báo cáo cho trẻ (`/child/report`) bằng Jinja2 + HTMX, chạy offline không cần CDN.
 - `agent/service/`, `agent/tray/`, `agent/install_service.ps1` — Windows Service, đồng hồ đơn điệu, chặn ứng dụng, khóa máy, WebSocket client, Tray UI và script cài/gỡ dịch vụ.
-- `agent/dns/` — DNS proxy cục bộ `127.0.0.1:53`, SafeSearch, lọc theo độ tuổi, danh mục miền & DoH.
+- `agent/dns/` — DNS proxy cục bộ `127.0.0.1:53`, SafeSearch, lọc nhóm độ tuổi, danh mục miền & DoH.
 - `scripts/` — Bộ script chạy nhanh 1 chạm cho 2 máy (`start_server.bat`, `start_child.bat`, `reset_agent.bat`).
-- `tests/` — Bộ unit test và integration test E2E (Agent + DNS + FastAPI Server qua HTTPS/WSS thật).
+- `tests/` — Bộ unit test và integration test E2E (Agent + DNS + FastAPI Server qua HTTPS/WSS thật), kèm ảnh chụp kết quả chạy (`tests/pytest_results.png`).
+- `docs/api_contract.md` — Hợp đồng REST API, WebSocket & IPC giữa các thành phần.
 - `docs/PRIVACY.md` — Chính sách quyền riêng tư (bảng 4 cột chuẩn F3 + bản dễ hiểu cho trẻ).
 - `docs/THREATMODEL.md` — Mô hình mối đe dọa STRIDE (12 mục, gồm kịch bản stalkerware) và Checklist OWASP ASVS.
 
