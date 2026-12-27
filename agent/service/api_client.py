@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import ssl
 import threading
 from typing import Any, Callable
@@ -16,6 +17,8 @@ from httpcore._backends.sync import SyncBackend
 
 from .config import AgentConfig, _normalize_fingerprint
 from .storage import AgentStorage, utc_now_iso
+
+logger = logging.getLogger(__name__)
 
 
 class ApiClientError(Exception):
@@ -337,6 +340,20 @@ class ApiClient:
                 )
             raise ApiHttpError(401, code=code, detail=detail)
 
+        if resp.status_code == 403:
+            code, detail = _parse_error_payload(resp)
+            if code == "device_revoked":
+                self._handle_revoked()
+                raise DeviceRevokedError(detail or "Thiết bị đã bị thu hồi")
+            logger.warning(
+                "Server từ chối yêu cầu %s %s với HTTP 403 (code=%s): %s",
+                method,
+                path,
+                code or "forbidden",
+                detail,
+            )
+            raise ApiHttpError(403, code=code, detail=detail)
+
         if resp.status_code >= 400:
             code, detail = _parse_error_payload(resp)
             retry_after = _parse_retry_after(resp) if resp.status_code == 429 else None
@@ -437,18 +454,43 @@ class ApiClient:
         return policy
 
     def send_events(self, limit: int = 100) -> dict[str, Any] | None:
+        state = self._require_state()
         batch = self.storage.peek_event_batch(limit=limit)
         if batch is None:
             return None
         idempotency_key, events = batch
-        data = self._request(
-            "POST",
-            "/events",
-            json_body={
-                "idempotency_key": idempotency_key,
-                "events": events,
-            },
+        mismatched = any(
+            ev.get("device_id") != state["device_id"]
+            or ev.get("child_id") != state["child_id"]
+            for ev in events
         )
+        if mismatched:
+            logger.warning(
+                "Phát hiện %d sự kiện cũ không khớp device_id/child_id hiện tại (%s/%s) — tự động dọn bỏ batch lỗi.",
+                len(events),
+                state["device_id"],
+                state["child_id"],
+            )
+            self.storage.delete_event_batch(idempotency_key)
+            return {"accepted": 0, "dropped_stale": len(events)}
+        try:
+            data = self._request(
+                "POST",
+                "/events",
+                json_body={
+                    "idempotency_key": idempotency_key,
+                    "events": events,
+                },
+            )
+        except ApiHttpError as exc:
+            if exc.status_code == 403 and exc.code == "forbidden":
+                logger.warning(
+                    "Server trả HTTP 403 (forbidden) cho batch sự kiện cũ (%s) — xóa batch khỏi hàng đợi để tránh kẹt đồng bộ.",
+                    exc.detail,
+                )
+                self.storage.delete_event_batch(idempotency_key)
+                return {"accepted": 0, "dropped_stale": len(events)}
+            raise
         self.storage.delete_event_batch(idempotency_key)
         return data
 

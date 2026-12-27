@@ -157,3 +157,41 @@ def test_storage_thread_safety_with_lock(tmp_path):
         assert not errors
         assert store.count_events() == 100
         assert store.get_quota_used("2026-12-24") == 100
+
+
+def test_reenroll_new_device_clears_stale_state_and_reset_all(tmp_path):
+    with AgentStorage(tmp_path / "agent.db") as store:
+        store.save_enrollment("dev_old", "ch_1", "Be An", "acc1", "ref1", "sec1")
+        store.save_policy({"policy_id": "p_old", "policy_version": 5}, "sig5")
+        store.add_quota_used(120, "2026-12-27")
+        store.mark_command_applied("cmd_old", "lock_now")
+        store.enqueue_event(
+            {
+                "ts": "2026-12-27T08:00:00Z",
+                "device_id": "dev_old",
+                "child_id": "ch_1",
+                "type": "blocked_domain",
+                "subject": "tiktok.com",
+                "duration_sec": 0,
+                "policy_id": "p_old",
+            }
+        )
+
+        # Re-enroll with a new device_id must clear stale policy/events/commands/quota
+        store.save_enrollment("dev_new", "ch_1", "Be An", "acc2", "ref2", "sec2")
+        state = store.get_device_state()
+        assert state is not None
+        assert state["device_id"] == "dev_new"
+        assert state["revoked"] is False
+        assert store.get_policy() is None
+        assert store.count_events() == 0
+        assert store.is_command_applied("cmd_old") is False
+        assert store.get_quota_used("2026-12-27") == 0
+        # Fresh server at policy_version=1 must now be accepted (no downgrade error)
+        assert store.save_policy({"policy_id": "p_new", "policy_version": 1}, "sig1")
+
+        # reset_all removes everything cleanly
+        store.reset_all()
+        assert store.get_device_state() is None
+        assert store.get_policy() is None
+        assert store.count_events() == 0
