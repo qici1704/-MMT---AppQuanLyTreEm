@@ -593,7 +593,10 @@ class AgentRunner:
         except DeviceRevokedError:
             self.agent_state = "revoked"
             self.lock_manager.reset()
-            logger.warning("Thiết bị đã bị thu hồi; ngừng đồng bộ và áp luật.")
+            logger.warning(
+                "Thiết bị đã bị thu hồi trên Dashboard; ngừng đồng bộ và áp luật. "
+                "Chạy scripts\\reset_agent.bat hoặc `python -m agent.service.service --reset` rồi ghép đôi lại bằng mã mới."
+            )
         except PolicyIntegrityError as exc:
             logger.error("Từ chối chính sách không toàn vẹn: %s", exc)
         except ApiClientError as exc:
@@ -815,9 +818,23 @@ def _run_console(
     return 1 if reason == "tray_timeout" else 0
 
 
-def _run_enroll(code: str, data_dir: Path | None) -> int:
+def _run_reset(data_dir: Path | None) -> int:
+    cfg = load_config(data_dir=data_dir)
+    if cfg.db_path.exists():
+        with AgentStorage(cfg.db_path) as store:
+            store.reset_all()
+        logger.info("Đã xóa sạch trạng thái cũ trong %s.", cfg.db_path)
+    else:
+        logger.info("Không tìm thấy %s (trạng thái đã sạch).", cfg.db_path)
+    return 0
+
+
+def _run_enroll(code: str, data_dir: Path | None, reset_first: bool = False) -> int:
     cfg = load_config(data_dir=data_dir)
     with AgentStorage(cfg.db_path) as store, ApiClient(cfg, store) as client:
+        if reset_first:
+            store.reset_all()
+            logger.info("Đã reset agent.db trước khi ghép đôi mã mới.")
         res = client.enroll(
             enroll_code=code,
             device_fingerprint=get_device_fingerprint(),
@@ -834,7 +851,7 @@ def _run_enroll(code: str, data_dir: Path | None) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args_list = list(sys.argv[1:] if argv is None else argv)
-    if args_list and args_list[0] in ("--console", "--enroll"):
+    if args_list and args_list[0] in ("--console", "--enroll", "--reset"):
         logging.basicConfig(
             level=logging.INFO,
             format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
@@ -842,12 +859,15 @@ def main(argv: list[str] | None = None) -> int:
         parser = argparse.ArgumentParser(description="OpenGuard Kids Service CLI")
         parser.add_argument("--console", action="store_true", help="Chạy ở chế độ console")
         parser.add_argument("--enroll", metavar="CODE", help="Ghép đôi bằng mã 8 ký tự")
+        parser.add_argument("--reset", action="store_true", help="Xóa sạch agent.db cũ trước khi ghép đôi lại")
         parser.add_argument("--data-dir", type=Path, default=None, help="Thư mục dữ liệu")
         parser.add_argument("--dns-port", type=int, default=None, help="Cổng UDP cho DNS Proxy")
         parser.add_argument("--no-dns", action="store_true", help="Tắt DNS Proxy khi chạy console")
         parsed = parser.parse_args(args_list)
         if parsed.enroll:
-            return _run_enroll(parsed.enroll, parsed.data_dir)
+            return _run_enroll(parsed.enroll, parsed.data_dir, reset_first=parsed.reset)
+        if parsed.reset:
+            return _run_reset(parsed.data_dir)
         return _run_console(parsed.data_dir, dns_port=parsed.dns_port, no_dns=parsed.no_dns)
 
     if len(args_list) == 0:

@@ -158,6 +158,19 @@ class AgentStorage:
     ) -> None:
         now = synced_at or utc_now_iso()
         with self._lock, self._conn:
+            existing = self._conn.execute(
+                "SELECT device_id, child_id, revoked FROM device_state WHERE id = 1"
+            ).fetchone()
+            should_reset_stale = existing is not None and (
+                existing["device_id"] != device_id
+                or existing["child_id"] != child_id
+                or bool(existing["revoked"])
+            )
+            if should_reset_stale:
+                self._conn.execute("DELETE FROM policy_cache")
+                self._conn.execute("DELETE FROM event_queue")
+                self._conn.execute("DELETE FROM applied_commands")
+
             self._conn.execute(
                 """
                 INSERT INTO device_state (
@@ -173,6 +186,8 @@ class AgentStorage:
                     refresh_token_enc = excluded.refresh_token_enc,
                     hmac_secret_enc = excluded.hmac_secret_enc,
                     revoked = 0,
+                    quota_used_sec = CASE WHEN ? THEN 0 ELSE device_state.quota_used_sec END,
+                    quota_date = CASE WHEN ? THEN '' ELSE device_state.quota_date END,
                     last_sync_at = excluded.last_sync_at,
                     updated_at = excluded.updated_at
                 """,
@@ -185,6 +200,8 @@ class AgentStorage:
                     dpapi_encrypt(hmac_secret),
                     now,
                     now,
+                    1 if should_reset_stale else 0,
+                    1 if should_reset_stale else 0,
                 ),
             )
 
@@ -425,6 +442,17 @@ class AgentStorage:
         with self._lock:
             with self._conn:
                 self._conn.execute("DELETE FROM event_queue")
+            self._conn.execute("VACUUM")
+            self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
+    def reset_all(self) -> None:
+        """Xóa toàn bộ trạng thái cục bộ (device_state, policy_cache, event_queue, applied_commands)."""
+        with self._lock:
+            with self._conn:
+                self._conn.execute("DELETE FROM device_state")
+                self._conn.execute("DELETE FROM policy_cache")
+                self._conn.execute("DELETE FROM event_queue")
+                self._conn.execute("DELETE FROM applied_commands")
             self._conn.execute("VACUUM")
             self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
