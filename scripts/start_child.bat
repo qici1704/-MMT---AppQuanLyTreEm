@@ -91,9 +91,13 @@ if defined CUR_URL (
 )
 
 set "INPUT_URL="
-set /p "INPUT_URL=Nhap URL Server (vd https://192.168.1.126:8443/api/v1, Enter giu cu): "
+set /p "INPUT_URL=Nhap URL Server (vd https://192.168.1.129:8443/api/v1, Enter giu cu): "
 if defined INPUT_URL set "CUR_URL=!INPUT_URL!"
-if not defined CUR_URL set "CUR_URL=https://192.168.1.126:8443/api/v1"
+if not defined CUR_URL set "CUR_URL=https://192.168.1.129:8443/api/v1"
+
+REM Tu dong chuan hoa URL: them /api/v1 neu nguoi dung quen nhap duoi /api/v1
+for /f "usebackq delims=" %%U in (`"%VENV_PY%" -c "u=r'!CUR_URL!'.strip().rstrip('/'); print(u if u.endswith('/api/v1') else u + '/api/v1')"`) do set "CUR_URL=%%U"
+echo [OK] Server URL chuan hoa: !CUR_URL!
 
 set "INPUT_SHA="
 set /p "INPUT_SHA=Nhap OGK_CERT_SHA256 64 ky tu (Enter giu cu): "
