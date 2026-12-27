@@ -260,7 +260,8 @@ class DnsProxy:
                 response = build_nxdomain_response(query)
             else:
                 response = build_blocked_response(query, mode=self.block_mode)
-            self._emit_event(decision)
+            if not decision.suppress_event:
+                self._emit_event(decision)
             return response, decision
 
         if decision.action == "safesearch" and decision.safesearch_target is not None:

@@ -8,6 +8,7 @@ from typing import Any
 
 from .categories import (
     DOH_CANARY_DOMAINS,
+    HARDCODED_NT6_DOMAINS,
     DomainCatalog,
     canonicalize_category,
     category_label_vi,
@@ -57,6 +58,7 @@ class DnsDecision:
     policy_id: str = ""
     rule_owner: str = ""
     force_nxdomain: bool = False
+    suppress_event: bool = False
     safesearch_target: SafeSearchTarget | None = None
 
 
@@ -129,19 +131,28 @@ class DnsPolicyEngine:
         if not isinstance(dns_policy, dict):
             dns_policy = {}
 
+        safe_search = bool(dns_policy.get("safe_search", False))
+        always_allow = _normalize_domain_set(dns_policy.get("always_allow_domains"))
+        allowed_domains = _normalize_domain_set(dns_policy.get("allowed_domains"))
+        blocked_domains = _normalize_domain_set(dns_policy.get("blocked_domains"))
+        blocked_categories = _normalize_category_set(
+            dns_policy.get("blocked_categories")
+        )
+        doh_blocklist = _normalize_domain_set(dns_policy.get("doh_blocklist"))
+
+        # NT6: Khi bộ lọc đang hoạt động, luôn giữ sàn cứng đường dây nóng bảo vệ trẻ em
+        if safe_search or blocked_domains or blocked_categories or doh_blocklist:
+            always_allow = always_allow | HARDCODED_NT6_DOMAINS
+
         new_snapshot = DnsPolicySnapshot(
             policy_id=str(policy_id or ""),
             updated_by=str(updated_by or ""),
-            safe_search=bool(dns_policy.get("safe_search", False)),
-            always_allow_domains=_normalize_domain_set(
-                dns_policy.get("always_allow_domains")
-            ),
-            allowed_domains=_normalize_domain_set(dns_policy.get("allowed_domains")),
-            blocked_domains=_normalize_domain_set(dns_policy.get("blocked_domains")),
-            blocked_categories=_normalize_category_set(
-                dns_policy.get("blocked_categories")
-            ),
-            doh_blocklist=_normalize_domain_set(dns_policy.get("doh_blocklist")),
+            safe_search=safe_search,
+            always_allow_domains=always_allow,
+            allowed_domains=allowed_domains,
+            blocked_domains=blocked_domains,
+            blocked_categories=blocked_categories,
+            doh_blocklist=doh_blocklist,
         )
         with self._lock:
             self._snapshot = new_snapshot
@@ -196,6 +207,7 @@ class DnsPolicyEngine:
                     policy_id=snap.policy_id,
                     rule_owner=rule_owner,
                     force_nxdomain=True,
+                    suppress_event=True,
                 )
 
         matched_doh = _match_in_set(suffixes, snap.doh_blocklist)
