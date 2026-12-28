@@ -76,7 +76,18 @@ if ($Uninstall) {
     exit 0
 }
 
-# 1. Tao .venv va cai dependencies
+# 1. Tao .venv va cai dependencies (tu dong tao lai neu .venv cu bi copy tu may khac)
+if (Test-Path $VenvPython) {
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    & $VenvPython -c "import sys" 2>$null | Out-Null
+    $venvExit = $LASTEXITCODE
+    $ErrorActionPreference = $prevEap
+    if ($venvExit -ne 0) {
+        Write-Host "Phat hien .venv cu bi hong (sai duong dan Python), dang tao lai..."
+        Remove-Item -Path $VenvDir -Recurse -Force
+    }
+}
 if (-not (Test-Path $VenvPython)) {
     Write-Host "Dang tao moi truong ao tai $VenvDir..."
     & $PythonExe -m venv $VenvDir
@@ -176,6 +187,39 @@ win32serviceutil.InstallService(
 & $VenvPython -c $installPy
 if ($LASTEXITCODE -ne 0) {
     throw "Khong the dang ky Windows Service $ServiceName."
+}
+
+# PEP 405: pythonservice.exe phai nam trong .venv\Scripts de tu kich hoat .venv (tranh loi 1053 / No module named 'servicemanager')
+$VenvScripts = Join-Path $VenvDir "Scripts"
+$SvcExeTarget = Join-Path $VenvScripts "pythonservice.exe"
+$SvcExeMoved = Join-Path $VenvDir "pythonservice.exe"
+$SvcExeOrig = Join-Path $VenvDir "Lib\site-packages\win32\pythonservice.exe"
+if (Test-Path $SvcExeMoved) {
+    Move-Item -Path $SvcExeMoved -Destination $SvcExeTarget -Force
+} elseif (Test-Path $SvcExeOrig) {
+    Copy-Item -Path $SvcExeOrig -Destination $SvcExeTarget -Force
+}
+if (-not (Test-Path $SvcExeTarget)) {
+    throw "Khong tim thay pythonservice.exe trong $VenvDir."
+}
+
+$pywinSysDir = Join-Path $VenvDir "Lib\site-packages\pywin32_system32"
+if (Test-Path $pywinSysDir) {
+    Copy-Item -Path (Join-Path $pywinSysDir "*.dll") -Destination $VenvScripts -Force
+}
+$basePrefix = (& $VenvPython -c "import sys; print(sys.base_prefix)").Trim()
+if ($basePrefix -and (Test-Path $basePrefix)) {
+    Copy-Item -Path (Join-Path $basePrefix "python3*.dll") -Destination $VenvScripts -Force
+}
+
+$env:OGK_SVC_EXE = $SvcExeTarget
+try {
+    & $VenvPython -c "import os, win32serviceutil; win32serviceutil.ChangeServiceConfig('agent.service.service.OpenGuardKidsService', '$ServiceName', exeName=os.environ['OGK_SVC_EXE'])"
+    if ($LASTEXITCODE -ne 0) {
+        throw "Khong the cap nhat binPath cho Windows Service $ServiceName."
+    }
+} finally {
+    Remove-Item Env:OGK_SVC_EXE -ErrorAction SilentlyContinue
 }
 
 # Truyen OGK_DATA_DIR cho LocalSystem neu dung thu muc tuy chinh

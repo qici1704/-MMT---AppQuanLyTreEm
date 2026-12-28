@@ -34,8 +34,8 @@ if not defined PY_CMD (
     if !errorlevel! equ 0 set "PY_CMD=python"
 )
 if not defined PY_CMD (
-    echo [LOI] Khong tim thay Python 3.11 - 3.13 hop le (hoac dang dinh Microsoft Store stub).
-    echo Hay cai Python 3.13 (64-bit, tich Add to PATH) tai https://www.python.org/downloads/
+    echo [LOI] Khong tim thay Python 3.11 - 3.13 hop le ^(hoac dang dinh Microsoft Store stub^).
+    echo Hay cai Python 3.13 ^(64-bit, tich Add to PATH^) tai https://www.python.org/downloads/
     pause
     exit /b 1
 )
@@ -47,8 +47,8 @@ for /f "tokens=1,2" %%A in ('%PY_CMD% -c "import sys; print(sys.version_info.maj
 echo [OK] Dang dung Python !PY_MAJ!.!PY_MIN! (%PY_CMD%)
 if !PY_MIN! geq 14 (
     echo.
-    echo [CANH BAO QUAN TRONG] Ban dang dung Python 3.!PY_MIN! (ban thu nghiem/alpha)!
-    echo Nhieu thu vien Windows (pywin32, cryptography, pystray) co the loi tren 3.!PY_MIN!.
+    echo [CANH BAO QUAN TRONG] Ban dang dung Python 3.!PY_MIN! ^(ban thu nghiem/alpha^)!
+    echo Nhieu thu vien Windows ^(pywin32, cryptography, pystray^) co the loi tren 3.!PY_MIN!.
     echo Khuyen nghi go 3.!PY_MIN! va cai Python 3.13 de chay on dinh 100%%.
     echo.
 )
@@ -66,7 +66,7 @@ if not exist "%VENV_PY%" (
 )
 "%VENV_PY%" -c "import win32crypt, psutil, httpx, websockets, pystray, PIL" >nul 2>&1
 if errorlevel 1 (
-    echo [2/4] Dang cai thu vien Agent (agent\requirements.txt)...
+    echo [2/4] Dang cai thu vien Agent ^(agent\requirements.txt^)...
     "%VENV_PY%" -m pip install -r "%REPO_ROOT%\agent\requirements.txt"
     if errorlevel 1 (
         echo [LOI] Cai agent\requirements.txt that bai. Neu dang dung Python 3.15 hay doi sang Python 3.13.
@@ -124,9 +124,9 @@ if defined ENROLL_CODE (
     "%VENV_PY%" -m agent.service.service --enroll "!ENROLL_CODE!" --reset
     if errorlevel 1 (
         echo [LOI] Ghep doi that bai! Kiem tra:
-        echo   1) Server dang chay va mo cong Firewall 8443
-        echo   2) OGK_CERT_SHA256 dung khop voi cert hien tai tren Server
-        echo   3) Ma 8 ky tu chua het han 10 phut va chua su dung
+        echo   1^) Server dang chay va mo cong Firewall 8443
+        echo   2^) OGK_CERT_SHA256 dung khop voi cert hien tai tren Server
+        echo   3^) Ma 8 ky tu chua het han 10 phut va chua su dung
         pause
         exit /b 1
     )
@@ -142,7 +142,7 @@ set /p "USE_DNS=Co tro DNS card mang [!ACTIVE_NIC!] ve 127.0.0.1 de chan web tha
 if /i not "!USE_DNS!"=="n" (
     if defined ACTIVE_NIC (
         powershell -NoProfile -Command "Set-DnsClientServerAddress -InterfaceAlias '!ACTIVE_NIC!' -ServerAddresses '127.0.0.1'; Clear-DnsClientCache"
-        echo [OK] Da tro DNS [!ACTIVE_NIC!] ve 127.0.0.1. (Se tu tra ve DHCP khi tat cua so nay)
+        echo [OK] Da tro DNS [!ACTIVE_NIC!] ve 127.0.0.1. ^(Se tu tra ve DHCP khi tat cua so nay^)
     )
 )
 

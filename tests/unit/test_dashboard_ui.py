@@ -197,6 +197,8 @@ def test_dashboard_full_parent_htmx_flow(client: TestClient):
     )
     assert r_cmd.status_code == 200
     assert "add_time" in r_cmd.text
+    assert 'id="usage-summary-box"' in r_cmd.text
+    assert 'hx-swap-oob="outerHTML"' in r_cmd.text
 
     # 3. Save Policy from Dashboard -> updates policy_version to 2 & Agent gets updated policy
     r_pol = client.post(

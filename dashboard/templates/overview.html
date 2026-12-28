@@ -70,27 +70,7 @@
         {% endif %}
 
         <!-- Daily Usage Progress -->
-        <div class="surface-box lg" style="display:flex; flex-direction:column; gap:10px;">
-          <div style="display:flex; align-items:baseline; justify-content:space-between; gap:12px; flex-wrap:wrap;">
-            <span class="title-md">Thời gian sử dụng hôm nay</span>
-            <span class="label-lg tabular-nums" style="color:var(--primary);">
-              Đã dùng {{ usage_summary.used_label }} / {{ usage_summary.quota_label }}
-            </span>
-          </div>
-
-          <div class="progress-track" role="progressbar" aria-valuenow="{{ usage_summary.pct }}" aria-valuemin="0" aria-valuemax="100" aria-label="Tiến độ thời gian sử dụng hôm nay">
-            <div class="progress-fill {% if usage_summary.pct >= 90 %}danger{% endif %}" style="width:{{ usage_summary.pct }}%;"></div>
-          </div>
-
-          <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
-            <span class="body-sm muted tabular-nums">
-              Còn lại: <strong style="color:var(--text);">{{ usage_summary.remaining_label }}</strong>
-            </span>
-            <span class="body-sm muted tabular-nums">
-              {{ usage_summary.pct }}% hạn mức hôm nay
-            </span>
-          </div>
-        </div>
+        {% include "partials/usage_summary.html" %}
 
         <!-- Emergency Controls -->
         <div style="display:flex; flex-direction:column; gap:12px; padding-top:12px; border-top:1px solid var(--outline-variant);">

@@ -46,10 +46,14 @@ Tài khoản demo (tự nạp khi chạy `seed.py`):
    ```
    Script tự tạo `.venv`, cài `agent\requirements.txt`, lưu `C:\ProgramData\OpenGuardKids\config.json`, khóa ACL chỉ cho `SYSTEM` & `Administrators`, ghép đôi thiết bị, đăng ký Windows Service `OpenGuardKidsAgent` (`LocalSystem`, tự khởi động lại sau 5s) và Scheduled Task `OpenGuardKidsTray` (`AtLogOn`).
 
-3. Trỏ DNS card mạng về `127.0.0.1` và tắt **Use secure DNS (DoH)** trên trình duyệt (`chrome://settings/security` hoặc `edge://settings/privacy`):
+3.Chạy lệnh sau đó lấy giá trị ở cột **`Name`** (Ví dụ `Ethernet` hoặc `Wi-fi`) để điền vào <TEN-CARD-MANG> ở dưới (Ví dụ: Set-DnsClientServerAddress -InterfaceAlias "Ethernet" -ServerAddresses "127.0.0.1")
    ```powershell
    Get-NetAdapter | Where-Object Status -eq "Up"
+   ```
+Trỏ DNS card mạng về `127.0.0.1`, tạm tắt IPv6 *(tránh DNS IPv6 từ router đi vòng qua `127.0.0.1:53`)* — thay `<TEN-CARD-MANG>` bằng giá trị cột **`Name`** của lệnh `Get-NetAdapter`ở trên và tắt **Use secure DNS (DoH)** trên trình duyệt (`chrome://settings/security` hoặc `edge://settings/privacy`), sau đó đóng mở lại trình duyệt:
+   ```powershell
    Set-DnsClientServerAddress -InterfaceAlias "<TEN-CARD-MANG>" -ServerAddresses "127.0.0.1"
+   Disable-NetAdapterBinding -Name "<TEN-CARD-MANG>" -ComponentID ms_tcpip6
    Clear-DnsClientCache
    ```
 
@@ -62,6 +66,7 @@ Tài khoản demo (tự nạp khi chạy `seed.py`):
    - Kỳ vọng: Service `Running`, `RESTART` sau `5000` ms, ACL chỉ còn `SYSTEM` và `BUILTIN\Administrators`.
    - Khi đăng nhập tài khoản trẻ: biểu tượng khiên **OpenGuard Kids** hiện ở khay hệ thống (NT1); tài khoản trẻ không mở/sửa được `C:\ProgramData\OpenGuardKids\agent.db`. *(Nếu không có Tray chạy, Service tự dừng sau 30 giây theo yêu cầu chống chạy ẩn F5.)*
    - Trên Dashboard Máy 1 bấm **Làm mới** → thiết bị chuyển trạng thái **Online**.
+   - Cổng minh bạch cho trẻ (xem báo cáo & lịch sử luật): `https://<IP-MAY-1>:8443/child/login` *(tài khoản demo: `child1` / `Child1@123`)*.
 
 ### Gỡ cài đặt & khôi phục mạng
 - **Máy 1** *(Nhấn CTRL + C cho tới khi hiện `Terminate batch job (Y/N)` chọn Y xong tắt cửa sổ `start_server.bat` là dừng; muốn dọn sạch thì xóa rule Firewall rồi xóa thư mục dự án)*:
@@ -72,6 +77,7 @@ Tài khoản demo (tự nạp khi chạy `seed.py`):
   ```powershell
   .\agent\install_service.ps1 -Uninstall -PurgeData
   Set-DnsClientServerAddress -InterfaceAlias "<TEN-CARD-MANG>" -ResetServerAddresses
+  Enable-NetAdapterBinding -Name "<TEN-CARD-MANG>" -ComponentID ms_tcpip6
   Clear-DnsClientCache
   ```
 

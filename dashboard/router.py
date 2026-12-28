@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import secrets
 import uuid
@@ -719,14 +720,25 @@ async def dashboard_issue_command(
         },
     )
     via = "đã đẩy tức thì qua WebSocket (< 5s)" if delivered else "đã xếp hàng chờ máy online (Heartbeat)"
-    return templates.TemplateResponse(
-        request,
-        "partials/alert.html",
-        {
-            "level": "success",
-            "message": f"Đã phát lệnh {cmd_type} tới {device.device_name} ({via}) lúc {format_utc(now)}.",
-        },
+    alert_html = templates.get_template("partials/alert.html").render(
+        level="success",
+        message=f"Đã phát lệnh {cmd_type} tới {device.device_name} ({via}) lúc {format_utc(now)}.",
     )
+    if cmd_type == "add_time":
+        if delivered:
+            for _ in range(15):
+                await asyncio.sleep(0.1)
+                db.expire_all()
+                cmd = db.get(DeviceCommand, cmd.command_id)
+                if cmd is not None and cmd.ack_status == "applied":
+                    break
+        child = db.get(Child, device.child_id)
+        usage_summary = _overview_usage_summary(db, auth, child)
+        alert_html += templates.get_template("partials/usage_summary.html").render(
+            usage_summary=usage_summary,
+            oob=True,
+        )
+    return HTMLResponse(alert_html)
 
 
 @router.post("/devices/{device_id}/revoke", response_class=HTMLResponse)

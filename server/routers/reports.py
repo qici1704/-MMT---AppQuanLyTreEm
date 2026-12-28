@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from server.db import get_db
 from server.deps import AuthContext, get_auth_context, get_authorized_child
 from server.errors import APIError
-from server.models import AuditLog, ChildRequest, EventRecord, format_utc, utcnow
+from server.models import AuditLog, ChildRequest, DeviceCommand, EventRecord, format_utc, utcnow
 from server.routers.policy import get_or_create_policy
 
 router = APIRouter(prefix="/api/v1", tags=["reports"])
@@ -375,6 +375,28 @@ def get_child_report(
     quota_cfg = policy_content.get("quota", {})
     is_weekend = end_day.weekday() >= 5
     daily_quota_min = int(quota_cfg.get("weekend_minutes" if is_weekend else "weekday_minutes", 90))
+
+    # Sync report quota with add_time commands applied on end_day (matches Tray remaining time)
+    end_day_start = datetime.combine(end_day, time.min)
+    end_day_end = datetime.combine(end_day, time.max)
+    bonus_cmds = db.scalars(
+        select(DeviceCommand).where(
+            DeviceCommand.child_id == child.id,
+            DeviceCommand.command_type == "add_time",
+            DeviceCommand.ack_status == "applied",
+            DeviceCommand.acked_at >= end_day_start,
+            DeviceCommand.acked_at <= end_day_end,
+        )
+    ).all()
+    bonus_by_device: dict[str, int] = defaultdict(int)
+    for cmd in bonus_cmds:
+        try:
+            mins = int(json.loads(cmd.payload_json).get("minutes", 0))
+        except (ValueError, TypeError, AttributeError):
+            mins = 0
+        if mins > 0:
+            bonus_by_device[cmd.device_id] += mins
+    daily_quota_min += max(bonus_by_device.values(), default=0)
 
     return {
         "child_id": child.id,

@@ -10,14 +10,24 @@
 
   function applySwap(targetEl, html, swapMode) {
     if (!targetEl) return;
+    var tpl = document.createElement("template");
+    tpl.innerHTML = html;
+    tpl.content.querySelectorAll("[hx-swap-oob]").forEach(function (oobEl) {
+      var id = oobEl.getAttribute("id");
+      var existing = id ? document.getElementById(id) : null;
+      oobEl.removeAttribute("hx-swap-oob");
+      if (existing) existing.outerHTML = oobEl.outerHTML;
+      oobEl.remove();
+    });
+    var mainHtml = tpl.innerHTML;
     if (swapMode === "outerHTML") {
-      targetEl.outerHTML = html;
+      targetEl.outerHTML = mainHtml;
     } else if (swapMode === "beforeend") {
-      targetEl.insertAdjacentHTML("beforeend", html);
+      targetEl.insertAdjacentHTML("beforeend", mainHtml);
     } else if (swapMode === "afterbegin") {
-      targetEl.insertAdjacentHTML("afterbegin", html);
+      targetEl.insertAdjacentHTML("afterbegin", mainHtml);
     } else {
-      targetEl.innerHTML = html;
+      targetEl.innerHTML = mainHtml;
     }
   }
 

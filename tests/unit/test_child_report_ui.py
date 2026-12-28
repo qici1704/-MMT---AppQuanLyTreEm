@@ -18,6 +18,7 @@ from server.models import (
     Child,
     ChildRequest,
     Device,
+    DeviceCommand,
     EventRecord,
     Policy,
     User,
@@ -390,3 +391,40 @@ def test_child_logout_csrf_and_bruteforce_lockout(client: TestClient):
     r_ip_blocked = client.post("/child/login", data={"username": "child1", "password": "Child1@123"})
     assert r_ip_blocked.status_code == 429
     assert "Retry-After" in r_ip_blocked.headers
+
+
+def test_child_report_quota_includes_applied_add_time_commands(client: TestClient, db_session: Session):
+    assert client.post("/child/login", data={"username": "child1", "password": "Child1@123"}, follow_redirects=False).status_code == 303
+    base_quota = client.get("/api/v1/reports/children/ch_01?range=day").json()["quota_minutes"]
+
+    now = utcnow()
+    db_session.add_all(
+        [
+            DeviceCommand(
+                command_id="cmd_applied_15",
+                device_id="dev_01",
+                child_id="ch_01",
+                command_type="add_time",
+                payload_json=json.dumps({"minutes": 15}),
+                issued_by="parent1",
+                issued_at=now,
+                ack_status="applied",
+                acked_at=now,
+            ),
+            DeviceCommand(
+                command_id="cmd_pending_30",
+                device_id="dev_01",
+                child_id="ch_01",
+                command_type="add_time",
+                payload_json=json.dumps({"minutes": 30}),
+                issued_by="parent1",
+                issued_at=now,
+            ),
+        ]
+    )
+    db_session.commit()
+
+    updated = client.get("/api/v1/reports/children/ch_01?range=day").json()["quota_minutes"]
+    assert updated == base_quota + 15
+    html = client.get("/child/report?range=day").text
+    assert f"{updated}" in html
