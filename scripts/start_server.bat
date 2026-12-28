@@ -1,13 +1,13 @@
 @echo off
 setlocal EnableExtensions EnableDelayedExpansion
 chcp 65001 >nul
-title OpenGuard Kids - Server & Parent Dashboard (Host)
+title OpenGuard Kids - Server ^& Parent Dashboard (Host)
 
 set "REPO_ROOT=%~dp0.."
 cd /d "%REPO_ROOT%"
 
 echo ==============================================================
-echo   OpenGuard Kids - Khoi dong Server & Dashboard Phu huynh
+echo   OpenGuard Kids - Khoi dong Server ^& Dashboard Phu huynh
 echo ==============================================================
 echo.
 
@@ -25,8 +25,8 @@ if not defined PY_CMD (
 )
 if not defined PY_CMD (
     echo [LOI] Khong tim thay Python 3.11 - 3.13 hop le tren may.
-    echo Hay cai Python 3.13 (tich Add to PATH) tai https://www.python.org/downloads/
-    echo (Luu y: tat App execution aliases cua Microsoft Store neu bi loi python.exe).
+    echo Hay cai Python 3.13 ^(tich Add to PATH^) tai https://www.python.org/downloads/
+    echo ^(Luu y: tat App execution aliases cua Microsoft Store neu bi loi python.exe^).
     pause
     exit /b 1
 )
@@ -53,7 +53,7 @@ if not exist "%VENV_PY%" (
 )
 "%VENV_PY%" -c "import fastapi, uvicorn, alembic, cryptography" >nul 2>&1
 if errorlevel 1 (
-    echo [2/4] Dang cai thu vien Server (server\requirements.txt)...
+    echo [2/4] Dang cai thu vien Server ^(server\requirements.txt^)...
     "%VENV_PY%" -m pip install -r "%REPO_ROOT%\server\requirements.txt"
     if errorlevel 1 (
         echo [LOI] Cai thu vien that bai. Kiem tra ket noi mang.
@@ -63,7 +63,7 @@ if errorlevel 1 (
 )
 
 REM --- 3. Chay migration + seed demo ---
-echo [3/4] Dang khoi tao Database & tai khoan demo...
+echo [3/4] Dang khoi tao Database ^& tai khoan demo...
 "%REPO_ROOT%\.venv\Scripts\alembic.exe" -c "%REPO_ROOT%\server\alembic.ini" upgrade head
 if errorlevel 1 (
     echo [LOI] Migration that bai.
@@ -91,7 +91,7 @@ set "PREV_IP="
 if exist "%LAST_IP_FILE%" set /p PREV_IP=<"%LAST_IP_FILE%"
 if not "!PREV_IP!"=="!LAN_IP!" (
     if exist "%REPO_ROOT%\server\certs" (
-        echo [*] IP thay doi (!PREV_IP! -^> !LAN_IP!), dang tao lai chung chi TLS...
+        echo [*] IP thay doi ^(!PREV_IP! -^> !LAN_IP!^), dang tao lai chung chi TLS...
         rmdir /s /q "%REPO_ROOT%\server\certs"
     )
 )
