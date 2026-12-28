@@ -39,9 +39,9 @@
     "store.steampowered.com",
     "poki.com",
     "y8.com",
-    "example-adult.test",
-    "sub.example-adult.test",
-    "sim-adult-01.test",
+    "sim-restricted-01.example",
+    "sub.sim-restricted-01.example",
+    "sim-malware-01.test",
     "sim-gambling-01.test",
     "sim-violence-01.test"
   ],

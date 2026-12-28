@@ -40,66 +40,66 @@ Phạm vi sử dụng AI trong đồ án tập trung hoàn toàn vào **5 hoạt
 
 ---
 
-### 4. Minh chứng hội thoại tiêu biểu
+### 4. Minh chứng hội thoại
 
-Các ảnh chụp thực tế từ cửa sổ làm việc được lưu trong `./docs/ai-evidence/` theo từng nhóm hội thoại:
+Các ảnh chụp thực tế từ cửa sổ làm việc được lưu trong `./ai-evidence/` theo từng nhóm hội thoại:
 
 #### 4.1. Hỏi đáp kỹ thuật & giải thích kiến thức
 
-![Giải thích cơ chế mã hóa DPAPI trong storage.py](./docs/ai-evidence/Chat%20A/1.png)
+![Giải thích cơ chế mã hóa DPAPI trong storage.py](./ai-evidence/Chat%20A/1.png)
 *Hình 1 - Hỏi đáp về cơ chế mã hóa Windows DPAPI (`_DPAPI_LOCAL_MACHINE`) và khóa quyền thư mục `icacls` trong `storage.py`.*
 
-![Câu hỏi và mở đầu giải thích vai trò config.py và storage.py](./docs/ai-evidence/Chat%20A/2.png)
+![Câu hỏi và mở đầu giải thích vai trò config.py và storage.py](./ai-evidence/Chat%20A/2.png)
 *Hình 2 - Câu hỏi và phần mở đầu giải thích lý do dự án cần cả `config.py` và `storage.py`.*
 
-![Giải thích chi tiết việc tách riêng config.py và storage.py](./docs/ai-evidence/Chat%20A/3.png)
+![Giải thích chi tiết việc tách riêng config.py và storage.py](./ai-evidence/Chat%20A/3.png)
 *Hình 3 - Giải thích chi tiết vai trò của từng tệp và lợi ích khi tách riêng cấu hình với lưu trữ SQLite.*
 
-![Giải thích JWT access_token và cơ chế làm mới](./docs/ai-evidence/Chat%20A/4.png)
+![Giải thích JWT access_token và cơ chế làm mới](./ai-evidence/Chat%20A/4.png)
 *Hình 4 - Hỏi đáp về `access_token`, cách gửi kèm `Authorization: Bearer` và cơ chế refresh khi gặp `401 token_expired`.*
 
-![Phân biệt enroll_code và access_token](./docs/ai-evidence/Chat%20A/5.png)
+![Phân biệt enroll_code và access_token](./ai-evidence/Chat%20A/5.png)
 *Hình 5 - Câu hỏi phản biện giúp phân biệt rõ mã ghép nối `enroll_code` (8 ký tự, 10 phút) với JWT `access_token` (15 phút).*
 
-![Giải thích giao thức TLS 1.2+ trong đồ án](./docs/ai-evidence/Chat%20C/1.png)
+![Giải thích giao thức TLS 1.2+ trong đồ án](./ai-evidence/Chat%20C/1.png)
 *Hình 6 - Hỏi đáp về chuẩn `TLS 1.2+` (`minimum_version = TLSv1_2`), vai trò chống nghe lén và hạ cấp giao thức.*
 
-![Xác nhận mô hình HTTP kết hợp TLS tạo thành HTTPS](./docs/ai-evidence/Chat%20C/2.png)
+![Xác nhận mô hình HTTP kết hợp TLS tạo thành HTTPS](./ai-evidence/Chat%20C/2.png)
 *Hình 7 - Xác nhận lại cách `HTTP` bọc trong đường hầm `TLS` trên `TCP` để tạo `HTTPS` (dùng cổng `8443` trong đồ án).*
 
-![Giải thích hàm băm SHA-256 và chữ ký HMAC-SHA256](./docs/ai-evidence/Chat%20C/3.png)
+![Giải thích hàm băm SHA-256 và chữ ký HMAC-SHA256](./ai-evidence/Chat%20C/3.png)
 *Hình 8 - Hỏi đáp về ứng dụng của SHA-256 (ghim chứng chỉ, nhận diện tệp `.exe`) và chữ ký `HMAC-SHA256` bảo vệ chính sách JSON.*
 
 #### 4.2. Vẽ sơ đồ quan hệ module
 
-![Sơ đồ Mermaid liên hệ giữa config.py và storage.py](./docs/ai-evidence/Chat%20A/6.png)
+![Sơ đồ Mermaid liên hệ giữa config.py và storage.py](./ai-evidence/Chat%20A/6.png)
 *Hình 9 - Sơ đồ Mermaid `flowchart LR` mô tả luồng import trực tiếp và truyền `cfg.db_path` gián tiếp giữa `config.py` và `storage.py`.*
 
 #### 4.3. Lập kế hoạch triển khai
 
-![Kế hoạch 3 bước tiếp theo của Mốc 1](./docs/ai-evidence/Chat%20B/1.png)
+![Kế hoạch 3 bước tiếp theo của Mốc 1](./ai-evidence/Chat%20B/1.png)
 *Hình 10 - Kế hoạch 3 bước triển khai Mốc 1 (`api_client.py`, `ipc_server.py`/`tray_app.py`, `service.py`) sau khi hoàn thành `config.py` và `storage.py`.*
 
 #### 4.4. Kiểm tra, rà soát mã nguồn (review)
 
-![Kiểm tra tệp đặc tả API trong workspace](./docs/ai-evidence/Chat%20C/4.png)
+![Kiểm tra tệp đặc tả API trong workspace](./ai-evidence/Chat%20C/4.png)
 *Hình 11 - Kiểm tra phạm vi tệp đặc tả API hiện có trong workspace trước khi đối chiếu với tệp ngoài.*
 
-![Xác minh lỗi số 1: thiếu sự kiện app_start và app_stop](./docs/ai-evidence/Chat%20D/1.png)
+![Xác minh lỗi số 1: thiếu sự kiện app_start và app_stop](./ai-evidence/Chat%20D/1.png)
 *Hình 12 - Rà soát 5 vấn đề cần cải thiện và bảng xác nhận mục 1 (thiếu phát `app_start`/`app_stop` cho báo cáo sử dụng).*
 
-![Xác minh lỗi số 1 và số 2: thiếu khóa luồng trong storage.py](./docs/ai-evidence/Chat%20D/2.png)
+![Xác minh lỗi số 1 và số 2: thiếu khóa luồng trong storage.py](./ai-evidence/Chat%20D/2.png)
 *Hình 13 - Bảng đối chiếu mục 1 và mục 2 (dùng chung kết nối SQLite đa luồng thiếu `threading.RLock()`).*
 
-![Xác minh lỗi số 3 và số 4: re-sync DNS và CATEGORY_OPTIONS](./docs/ai-evidence/Chat%20D/3.png)
+![Xác minh lỗi số 3 và số 4: re-sync DNS và CATEGORY_OPTIONS](./ai-evidence/Chat%20D/3.png)
 *Hình 14 - Bảng đối chiếu mục 3 (chưa re-sync DNS sau offline >7 ngày) và mục 4 (thiếu `adult_sim`, sai nhãn `uncategorized`).*
 
-![Xác minh lỗi số 4 và số 5: event_dedupe_sec cho DnsProxy](./docs/ai-evidence/Chat%20D/4.png)
+![Xác minh lỗi số 4 và số 5: event_dedupe_sec cho DnsProxy](./ai-evidence/Chat%20D/4.png)
 *Hình 15 - Bảng đối chiếu mục 4 và mục 5 (chưa truyền `event_dedupe_sec=2.0` vào `DnsProxy` gây nhiều thông báo lặp).*
 
 #### 4.5. Debug, vá lỗi & kiểm thử
 
-![Tổng kết vá 5 lỗi và kết quả kiểm thử 71/71 test PASS](./docs/ai-evidence/Chat%20D/6.png)
+![Tổng kết vá 5 lỗi và kết quả kiểm thử 71/71 test PASS](./ai-evidence/Chat%20D/6.png)
 *Hình 16 - Tổng kết các điểm đã vá trên 5 vấn đề kỹ thuật cùng kết quả chạy bộ kiểm thử đơn vị (`71/71 test PASS`, trong đó `test_agent_milestone3.py` đạt `8/8`).*
 
 ---
