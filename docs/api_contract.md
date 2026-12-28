@@ -1,6 +1,6 @@
 # Hợp đồng API & Giao tiếp nội bộ — OpenGuard Kids
 
-Tài liệu chốt giao diện giữa **Người 1 (Windows Agent)**, **Người 2 (FastAPI Server)** và **Người 3 (DNS Proxy)** theo đề `QuanLyMayTinhTreEm.md`.
+Tài liệu chốt giao diện giữa **Cường (Windows Agent)**, **Chương (FastAPI Server)** và **Duy (DNS Proxy)** theo đề `QuanLyMayTinhTreEm.md`.
 
 ## 1. Quy ước chung & Bảo mật kênh truyền (F5)
 
@@ -14,7 +14,7 @@ Tài liệu chốt giao diện giữa **Người 1 (Windows Agent)**, **Người
 
 ---
 
-## 2. REST API: Agent ↔ Server (Người 1 ↔ Người 2)
+## 2. REST API: Agent ↔ Server (Cường ↔ Chương)
 
 ### 2.1. Ghép đôi thiết bị — `POST /enroll`
 Không cần Bearer token. Ghi nhận sự đồng ý của phụ huynh (NĐ 13/2023).
@@ -183,7 +183,7 @@ Phục vụ nút **Xin thêm giờ** và **Em nghĩ trang này bị chặn nhầ
 
 ---
 
-## 3. WebSocket: Lệnh khẩn & Báo đổi luật (Người 1 ↔ Người 2)
+## 3. WebSocket: Lệnh khẩn & Báo đổi luật (Cường ↔ Chương)
 
 - **Endpoint:** `WSS /api/v1/ws/agent` (header `Authorization: Bearer <access_token>`).
 - **Mục tiêu:** Lệnh khẩn hiệu lực ≤ 5 giây; đổi luật không phải chờ heartbeat 60 giây.
@@ -195,7 +195,7 @@ Phục vụ nút **Xin thêm giờ** và **Em nghĩ trang này bị chặn nhầ
 
 ---
 
-## 4. Giao tiếp nội bộ: Service ↔ DNS Proxy (Người 1 ↔ Người 3)
+## 4. Giao tiếp nội bộ: Service ↔ DNS Proxy (Cường ↔ Duy)
 
 DNS Proxy (`agent/dns`) chạy trong tiến trình/luồng con của Service trên `127.0.0.1:53`.
 
@@ -222,7 +222,7 @@ DNS Proxy (`agent/dns`) chạy trong tiến trình/luồng con của Service tr�
 
 ---
 
-## 5. Giao tiếp nội bộ: Service ↔ Tray UI (Người 1)
+## 5. Giao tiếp nội bộ: Service ↔ Tray UI (Cường)
 
 - **Kênh:** Named Pipe `\\.\pipe\OpenGuardKidsAgent` (mỗi thông điệp là 1 dòng JSON).
 - **Tray → Service:**

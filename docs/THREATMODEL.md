@@ -23,11 +23,11 @@ Tài liệu phân tích các mối đe dọa bảo mật mạng và ứng dụng
 [TB-1: Trình duyệt Phụ huynh / Trẻ (Mobile/Desktop)]
         │  HTTPS (TLS 1.2+), Cookie HttpOnly + SameSite=Lax + X-CSRF-Token
         ▼
-[TB-2: Máy chủ FastAPI + SQLite LAN/Lab (Người 2)]
+[TB-2: Máy chủ FastAPI + SQLite LAN/Lab (Chương)]
         │  HTTPS/WSS (TLS 1.2+ + Cert Pinning SHA-256), Bearer JWT (15m) + HMAC-SHA256
         ▼
-[TB-3: Windows Service LocalSystem + SQLite DPAPI/ACL (Người 1)]
-        ├──► [Nội bộ tiến trình] DNS Proxy 127.0.0.1:53 (Người 3)
+[TB-3: Windows Service LocalSystem + SQLite DPAPI/ACL (Cường)]
+        ├──► [Nội bộ tiến trình] DNS Proxy 127.0.0.1:53 (Duy)
         └──► [TB-4: Named Pipe \\.\pipe\OpenGuardKidsAgent] Tray UI (User Session)
 ```
 
