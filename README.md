@@ -1,4 +1,5 @@
 # OpenGuard Kids - Hệ thống Quản lý Máy tính Trẻ em
+Link Github của nhóm: https://github.com/qici1704/-MMT---AppQuanLyTreEm
 
 ## 1. Yêu cầu môi trường & tài khoản demo
 
